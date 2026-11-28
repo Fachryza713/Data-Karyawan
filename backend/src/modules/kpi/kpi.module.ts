@@ -19,5 +19,7 @@ import { KpiTemplatesService } from './kpi-templates.service.js';
     KpiReviewsController,
   ],
   providers: [KpiTemplatesService, KpiPeriodsService, KpiReviewsService, Clock],
+  // Progres periode aktif untuk beranda HR (DashboardModule).
+  exports: [KpiPeriodsService],
 })
 export class KpiModule {}

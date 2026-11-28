@@ -1,3 +1,5 @@
+import { AppEvents } from '../../common/events/app-events.js';
+import { DomainEvents } from '../../common/events/domain-events.js';
 import { OnWorkerEvent, Processor, WorkerHost } from '@nestjs/bullmq';
 import { Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
@@ -53,7 +55,7 @@ const PDF_ITEM_SELECT = {
   slipStatus: true,
   updatedAt: true,
   period: { select: { period: true, status: true } },
-  employee: { select: { user: { select: { email: true } } } },
+  employee: { select: { user: { select: { id: true, email: true } } } },
 } as const satisfies Prisma.PayrollItemSelect;
 
 type PdfItem = Prisma.PayrollItemGetPayload<{
@@ -91,6 +93,7 @@ export class PayslipPdfProcessor extends WorkerHost {
     private readonly mailQueue: MailQueue,
     private readonly clock: Clock,
     config: ConfigService<Env, true>,
+    private readonly events: DomainEvents,
   ) {
     super();
     this.appUrl = config.get('FRONTEND_URL', { infer: true });
@@ -156,6 +159,14 @@ export class PayslipPdfProcessor extends WorkerHost {
     }
 
     const notified = data.notify ? await this.notify(item) : false;
+    if (data.notify) {
+      // Notifikasi in-app (lonceng) lewat event internal di proses worker.
+      this.events.emit(AppEvents.payslipReady, {
+        payrollItemId: item.id,
+        employeeUserId: item.employee.user.id,
+        period: item.period.period,
+      });
+    }
     return { outcome: 'ready', key, notified };
   }
 

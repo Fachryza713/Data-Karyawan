@@ -16,6 +16,7 @@ import type {
   ApprovedRemoteWork,
   RemoteWorkPolicy,
 } from './remote-work.policy.js';
+import { eventsMock } from '../../../test/fixtures/events.js';
 
 const USER = '0196b0c4-7c2a-7d3e-9a51-2f7a4c1d9e11';
 const EMPLOYEE = '0196b0c4-7c2a-7d3e-9a51-2f7a4c1d9e10';
@@ -109,14 +110,16 @@ function setup(nowIso = '2026-11-26T01:27:00.000Z') {
       .fn<RemoteWorkPolicy['hasApprovedRemote']>()
       .mockResolvedValue(null),
   };
+  const { emit, events } = eventsMock();
   const service = new AttendanceService(
     { client } as unknown as PrismaService,
     holidays as unknown as HolidayService,
     geo,
     clock,
     remoteWork,
+    events,
   );
-  return { service, client, holidays, geo, clock, remoteWork };
+  return { service, client, holidays, geo, clock, remoteWork, emit };
 }
 
 const firstArgs = (mock: { mock: { calls: QueryArgs[][] } }) =>
@@ -483,5 +486,22 @@ describe('AttendanceService.today dan myMonth', () => {
     });
     expect(result.items).toHaveLength(2);
     expect(result.workingDays).toBe(21);
+  });
+});
+
+describe('AttendanceService: event internal', () => {
+  it('absen masuk dan pulang memancarkan attendance.changed (invalidasi dashboard HR)', async () => {
+    const masuk = setup('2026-11-26T01:27:00.000Z');
+    await masuk.service.clockIn(USER, inOffice);
+    expect(masuk.emit.mock.calls).toEqual([
+      ['attendance.changed', { date: '2026-11-26', reason: 'clock_in' }],
+    ]);
+
+    const pulang = setup('2026-11-26T10:31:00.000Z');
+    pulang.client.attendance.findUnique.mockResolvedValue(clockedInRow());
+    await pulang.service.clockOut(USER, inOffice);
+    expect(pulang.emit.mock.calls).toEqual([
+      ['attendance.changed', { date: '2026-11-26', reason: 'clock_out' }],
+    ]);
   });
 });

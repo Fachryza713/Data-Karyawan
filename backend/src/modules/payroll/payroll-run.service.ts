@@ -1,3 +1,5 @@
+import { AppEvents } from '../../common/events/app-events.js';
+import { DomainEvents } from '../../common/events/domain-events.js';
 import {
   Injectable,
   NotFoundException,
@@ -100,6 +102,7 @@ export class PayrollRunService {
     private readonly prisma: PrismaService,
     private readonly audit: AuditService,
     private readonly configs: PayrollConfigService,
+    private readonly events: DomainEvents,
   ) {}
 
   async run(periodId: string): Promise<PayrollRunResponseDto> {
@@ -107,6 +110,7 @@ export class PayrollRunService {
       (tx) => this.runLocked(tx, periodId),
       { timeout: RUN_TRANSACTION_TIMEOUT_MS },
     );
+    this.events.emit(AppEvents.payrollChanged, { periodId, reason: 'run' });
     const period = await this.prisma.client.payrollPeriod.findUniqueOrThrow({
       where: { id: periodId },
       select: PAYROLL_PERIOD_SELECT,

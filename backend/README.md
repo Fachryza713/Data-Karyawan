@@ -122,7 +122,8 @@ backend/
 │   ├── prisma/                 PrismaModule global, PrismaService, extension soft delete
 │   ├── redis/                  klien Redis global
 │   ├── queue/                  BullMQ (QueueModule global), Bull Board /admin/queues
-│   ├── modules/                modul fitur: auth, audit, mail, storage, employees, organization, settings, attendance, leave, payroll, kpi, health
+│   ├── common/events/          event internal (@nestjs/event-emitter) + DomainEvents bertipe
+│   ├── modules/                modul fitur: auth, audit, mail, storage, employees, organization, settings, attendance, leave, payroll, kpi, notifications, dashboard, health
 │   └── generated/prisma/       hasil prisma generate (tidak di-commit)
 └── test/                       test e2e dan fixtures/ (data mock bersama unit test)
 ```
@@ -405,6 +406,36 @@ Semua endpoint `@Roles(HR)`. Karyawan tidak punya endpoint KPI sama sekali, term
 - **Aktivasi** (satu transaksi): karyawan aktif = belum dihapus, akun aktif, `joinDate <= endDate`. Jabatan yang punya karyawan aktif tapi tanpa template valid membuat aktivasi ditolak 422 dengan `details.positions`. Lalu status ACTIVE dan satu `KpiReview` DRAFT per karyawan; jabatan, departemen, template, serta nama/bobot/target/urutan indikator disalin (snapshot) ke review dan `KpiScore`, jadi perubahan template tidak mengubah review lama.
 - **Penilaian**: `PUT scores` hanya untuk review DRAFT di periode ACTIVE, tepat satu skor per indikator (422 dengan `details.missing/unknown/duplicate`). Baris review dikunci `FOR UPDATE` dan periodenya `FOR SHARE`. HR tidak bisa menilai KPI dirinya sendiri (403). Finalisasi: nilai akhir = jumlah(skor x bobot / 100), dibulatkan sekali ke 1 desimal (`ROUND_HALF_UP`); grade A >= 85, B >= 70, C >= 55, D < 55. Setelah FINAL skor terkunci (409).
 - **Audit**: perubahan template dan indikator, periode (buat, ubah, aktivasi, tutup), dan finalisasi review.
+
+## Event internal, notifikasi, dashboard, rekap absensi
+
+### Event internal
+
+Modul tidak saling memanggil untuk efek samping. Service memancarkan event bertipe lewat `DomainEvents` (@nestjs/event-emitter) setelah transaksinya commit, dan modul lain bereaksi dengan `@OnEvent`:
+
+| Event                                                      | Dipancarkan oleh                                      | Listener                                       |
+| ---------------------------------------------------------- | ----------------------------------------------------- | ---------------------------------------------- |
+| `leave.request.submitted`                                  | pengajuan cuti/WFH/dinas                              | notifikasi ke semua HR aktif (kecuali pengaju) |
+| `leave.request.reviewed`                                   | approve/reject HR                                     | notifikasi ke karyawan pengaju                 |
+| `payslip.ready`                                            | worker PDF slip (proses worker)                       | notifikasi ke pemilik slip                     |
+| `attendance.changed`, `leave.request.*`, `payroll.changed` | absen masuk/pulang, job alpa, cuti disetujui, payroll | invalidasi cache `/dashboard/hr`               |
+
+### Notifikasi (`/notifications/me`, user selalu dari JWT)
+
+- `GET /notifications/me?unread=true&page=&limit=`, `GET .../unread-count`, `PATCH .../:id/read`, `POST .../read-all`. Filter selalu `(id, userId)`: notifikasi milik orang lain = 404 dan tidak berubah.
+- **SSE**: `POST /notifications/me/stream-token` (pakai JWT) memberi token acak sekali pakai yang disimpan di Redis 60 detik; `GET /notifications/me/stream?token=...` (tanpa header, karena EventSource tidak bisa mengirim header) mengambilnya dengan `GETDEL`. Event: `ready` { unreadCount }, `notification`, `ping` tiap 25 detik.
+- Notifikasi baru diterbitkan ke channel Redis `hris:notifications` oleh instance mana pun (API atau worker); setiap instance API berlangganan sekali dan meneruskan ke klien SSE lokal milik user yang sama, jadi tetap jalan dengan lebih dari satu instance.
+
+### Dashboard
+
+- `GET /dashboard/me` (karyawan/HR, dari JWT): absen dan shift hari ini, izin WFH/dinas hari ini, saldo cuti, pengajuan menunggu, slip terakhir (dengan status PDF), jumlah manfaat aktif. **Tanpa data KPI**.
+- `GET /dashboard/hr` (HR): karyawan aktif, jumlah departemen dan jabatan, kehadiran hari ini per status, pengajuan menunggu, payroll bulan berjalan, progres KPI periode aktif, dan "perlu tindakan" (slip PDF gagal, pengajuan menunggu, penilaian KPI, payroll) urut tenggat. Cache Redis 60 detik dengan kunci berversi (`hris:dashboard:hr:v<n>`); invalidasi = `INCR` versi, jadi perhitungan yang sedang berjalan tidak menimpa data baru. Tanpa Redis, data dihitung langsung.
+
+### Rekap absensi bulanan (HR)
+
+- Tabel `attendance_monthly_recaps` (`@@unique([employeeId, period])`): hadir (ada absen masuk), terlambat (absen masuk dengan menit terlambat > 0), cuti, sakit, izin, alpa, total menit terlambat.
+- Dihitung dengan **satu** `INSERT ... SELECT ... GROUP BY employee_id ... ON CONFLICT DO UPDATE`, jadi aman diulang; rekap karyawan yang tidak lagi punya absensi di bulan itu dihapus di transaksi yang sama.
+- Job tanggal 1 pukul 01:00 WIB untuk bulan sebelumnya, `POST /attendance-recaps/:period/rebuild`, keduanya di bawah lock Redis per periode (sedang berjalan = 409). `GET /attendance-recaps?period=` (pagination, filter departemen) dan `GET /attendance-recaps/:period/export` (CSV UTF-8 dengan BOM).
 
 ## Image produksi
 

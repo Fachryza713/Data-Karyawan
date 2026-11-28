@@ -1,4 +1,9 @@
 import {
+  AppEvents,
+  type LeaveRequestReviewedEvent,
+} from '../../common/events/app-events.js';
+import { DomainEvents } from '../../common/events/domain-events.js';
+import {
   BadRequestException,
   ConflictException,
   Injectable,
@@ -60,12 +65,30 @@ const REVIEW_SELECT = {
   endDate: true,
   workingDays: true,
   employee: { select: { userId: true } },
-  leaveType: { select: { code: true, deductsQuota: true } },
+  leaveType: { select: { code: true, name: true, deductsQuota: true } },
 } as const satisfies Prisma.LeaveRequestSelect;
 
 type ReviewRow = Prisma.LeaveRequestGetPayload<{
   select: typeof REVIEW_SELECT;
 }>;
+
+/** Event keputusan HR untuk notifikasi karyawan (dipancarkan setelah commit). */
+function reviewedEvent(
+  request: ReviewRow,
+  status: LeaveRequestReviewedEvent['status'],
+  reviewNote: string | null,
+): LeaveRequestReviewedEvent {
+  return {
+    requestId: request.id,
+    employeeUserId: request.employee.userId,
+    kind: request.kind,
+    leaveTypeName: request.leaveType?.name ?? null,
+    status,
+    startDate: toDateOnly(request.startDate),
+    endDate: toDateOnly(request.endDate),
+    reviewNote,
+  };
+}
 
 /** Hasil penulisan presensi saat cuti disetujui, untuk AuditLog. */
 type AttendanceMarking = {
@@ -89,6 +112,7 @@ export class LeaveReviewService {
     private readonly audit: AuditService,
     private readonly balances: LeaveBalanceService,
     private readonly clock: Clock,
+    private readonly events: DomainEvents,
   ) {}
 
   /** Daftar HR: urut tanggal mulai terdekat (PRD US-09). */
@@ -226,6 +250,16 @@ export class LeaveReviewService {
         tx,
       );
     });
+    this.events.emit(
+      AppEvents.leaveRequestReviewed,
+      reviewedEvent(request, LeaveRequestStatus.APPROVED, reviewNote),
+    );
+    if (leaveDates) {
+      this.events.emit(AppEvents.attendanceChanged, {
+        date: start,
+        reason: 'leave_approved',
+      });
+    }
     return this.findOne(id);
   }
 
@@ -266,6 +300,10 @@ export class LeaveReviewService {
         tx,
       );
     });
+    this.events.emit(
+      AppEvents.leaveRequestReviewed,
+      reviewedEvent(request, LeaveRequestStatus.REJECTED, note),
+    );
     return this.findOne(id);
   }
 

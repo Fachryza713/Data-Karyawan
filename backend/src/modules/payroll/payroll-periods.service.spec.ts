@@ -18,6 +18,7 @@ import {
   type PayslipQueueClient,
 } from './payslip-pdf.queue.js';
 import { PayslipPdfService } from './payslip-pdf.service.js';
+import { eventsMock } from '../../../test/fixtures/events.js';
 
 const d = (value: string) => new Prisma.Decimal(value);
 const PERIOD = '0196b0c4-7c2a-7d3e-9a51-2f7a4c1d9e80';
@@ -99,15 +100,17 @@ function setup(status: 'DRAFT' | 'FINAL' | 'PAID' = 'DRAFT') {
     new PayslipPdfQueue(queue as unknown as PayslipQueueClient),
     storage as unknown as StorageService,
   );
+  const { emit, events } = eventsMock();
   const service = new PayrollPeriodsService(
     { client } as unknown as PrismaService,
     audit as unknown as AuditService,
     { now: () => NOW },
     payslipPdf,
+    events,
   );
   // findOne() setelah transisi memakai select slip lengkap; cukup kosong.
   const detail = jest.spyOn(service, 'findOne').mockResolvedValue({} as never);
-  return { service, client, audit, detail, queue, storage };
+  return { service, client, audit, detail, queue, storage, emit };
 }
 
 describe('PayrollPeriodsService.create', () => {
@@ -374,5 +377,32 @@ describe('PayrollPeriodsService.list', () => {
     await expect(service.list({})).resolves.toEqual([
       expect.objectContaining({ itemCount: 29, totalNet: '254000000.50' }),
     ]);
+  });
+});
+
+describe('PayrollPeriodsService: event internal', () => {
+  it('create, finalize, mark-paid, reopen memancarkan payroll.changed', async () => {
+    const draft = setup('DRAFT');
+    await draft.service.create({ period: '2026-12' });
+    await draft.service.finalize(PERIOD, hr);
+    expect(
+      draft.emit.mock.calls.map(([name, payload]) => [name, payload]),
+    ).toEqual([
+      ['payroll.changed', { periodId: PERIOD, reason: 'create' }],
+      ['payroll.changed', { periodId: PERIOD, reason: 'finalize' }],
+    ]);
+
+    const final = setup('FINAL');
+    await final.service.markPaid(PERIOD);
+    expect(final.emit).toHaveBeenLastCalledWith('payroll.changed', {
+      periodId: PERIOD,
+      reason: 'mark_paid',
+    });
+  });
+
+  it('transisi yang ditolak tidak memancarkan event', async () => {
+    const { service, emit } = setup('PAID');
+    await expect(service.reopen(PERIOD, 'x')).rejects.toThrow();
+    expect(emit).not.toHaveBeenCalled();
   });
 });

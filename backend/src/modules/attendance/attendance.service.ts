@@ -1,3 +1,5 @@
+import { AppEvents } from '../../common/events/app-events.js';
+import { DomainEvents } from '../../common/events/domain-events.js';
 import {
   ConflictException,
   Inject,
@@ -89,6 +91,7 @@ export class AttendanceService {
     private readonly clock: Clock,
     @Inject(REMOTE_WORK_POLICY)
     private readonly remoteWork: RemoteWorkPolicy,
+    private readonly events: DomainEvents,
   ) {}
 
   /**
@@ -136,6 +139,10 @@ export class AttendanceService {
           lateMinutes,
         },
         select: ATTENDANCE_SELECT,
+      });
+      this.events.emit(AppEvents.attendanceChanged, {
+        date: wib.date,
+        reason: 'clock_in',
       });
       return toAttendanceDto(row);
     } catch (error) {
@@ -198,6 +205,10 @@ export class AttendanceService {
           status,
         },
         select: ATTENDANCE_SELECT,
+      });
+      this.events.emit(AppEvents.attendanceChanged, {
+        date: wib.date,
+        reason: 'clock_out',
       });
       return toAttendanceDto(row);
     } catch (error) {

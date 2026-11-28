@@ -98,6 +98,7 @@ model User {
   reviewedLeaveRequests LeaveRequest[]
   finalizedPayrolls     PayrollPeriod[]
   kpiReviewsGiven       KpiReview[]
+  notifications         Notification[]
 
   @@map("users")
 }
@@ -125,18 +126,19 @@ model Employee {
   createdAt        DateTime         @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt        DateTime         @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
 
-  user           User              @relation(fields: [userId], references: [id], onDelete: Restrict)
-  department     Department        @relation(fields: [departmentId], references: [id], onDelete: Restrict)
-  position       Position          @relation(fields: [positionId], references: [id], onDelete: Restrict)
-  officeLocation OfficeLocation    @relation(fields: [officeLocationId], references: [id], onDelete: Restrict)
-  shift          Shift             @relation(fields: [shiftId], references: [id], onDelete: Restrict)
-  attendances    Attendance[]
-  leaveBalances  LeaveBalance[]
-  leaveRequests  LeaveRequest[]
-  salaries       SalaryStructure[]
-  benefits       Benefit[]
-  payrollItems   PayrollItem[]
-  kpiReviews     KpiReview[]
+  user             User                     @relation(fields: [userId], references: [id], onDelete: Restrict)
+  department       Department               @relation(fields: [departmentId], references: [id], onDelete: Restrict)
+  position         Position                 @relation(fields: [positionId], references: [id], onDelete: Restrict)
+  officeLocation   OfficeLocation           @relation(fields: [officeLocationId], references: [id], onDelete: Restrict)
+  shift            Shift                    @relation(fields: [shiftId], references: [id], onDelete: Restrict)
+  attendances      Attendance[]
+  leaveBalances    LeaveBalance[]
+  leaveRequests    LeaveRequest[]
+  salaries         SalaryStructure[]
+  benefits         Benefit[]
+  payrollItems     PayrollItem[]
+  kpiReviews       KpiReview[]
+  attendanceRecaps AttendanceMonthlyRecap[]
 
   // Filter daftar karyawan per departemen (selalu bersama deleted_at IS NULL).
   @@index([departmentId, deletedAt])
@@ -739,6 +741,69 @@ model KpiScore {
 
   @@unique([reviewId, indicatorId])
   @@map("kpi_scores")
+}
+
+// ---------------------------------------------------------------------------
+// Notifikasi dan rekap
+// ---------------------------------------------------------------------------
+
+enum NotificationType {
+  /// Pengajuan cuti/WFH/dinas baru (ke semua HR).
+  LEAVE_REQUEST_SUBMITTED
+  /// Pengajuan disetujui atau ditolak (ke karyawan).
+  LEAVE_REQUEST_REVIEWED
+  /// PDF slip gaji siap (ke karyawan).
+  PAYSLIP_READY
+
+  @@map("notification_type")
+}
+
+/// Notifikasi in-app (lonceng). Dibuat oleh listener event internal, tidak
+/// dipanggil langsung dari service modul lain. Pemilik = userId.
+model Notification {
+  id        String           @id @default(uuid(7)) @db.Uuid
+  userId    String           @map("user_id") @db.Uuid
+  type      NotificationType
+  title     String
+  body      String?
+  /// Path frontend, contoh /app/gaji.
+  link      String?
+  readAt    DateTime?        @map("read_at") @db.Timestamptz(3)
+  createdAt DateTime         @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  // Hitung/filter belum dibaca per user.
+  @@index([userId, readAt])
+  // Daftar per user, terbaru dulu.
+  @@index([userId, createdAt(sort: Desc)])
+  @@map("notifications")
+}
+
+/// Rekap absensi per karyawan per bulan ("YYYY-MM"), dihitung ulang dari
+/// tabel attendances (job tanggal 1 pukul 01:00 WIB atau rebuild HR).
+model AttendanceMonthlyRecap {
+  id               String   @id @default(uuid(7)) @db.Uuid
+  employeeId       String   @map("employee_id") @db.Uuid
+  period           String   @db.Char(7)
+  /// Hari dengan absen masuk (tepat waktu, terlambat, atau pulang cepat).
+  present          Int
+  /// Hari absen masuk dengan menit terlambat > 0.
+  late             Int
+  leave            Int
+  sick             Int
+  permit           Int
+  absent           Int
+  totalLateMinutes Int      @map("total_late_minutes")
+  createdAt        DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt        DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  employee Employee @relation(fields: [employeeId], references: [id], onDelete: Restrict)
+
+  // Satu rekap per karyawan per bulan; kolom pertama melayani FK employee_id.
+  @@unique([employeeId, period])
+  @@index([period])
+  @@map("attendance_monthly_recaps")
 }
 
 // ---------------------------------------------------------------------------

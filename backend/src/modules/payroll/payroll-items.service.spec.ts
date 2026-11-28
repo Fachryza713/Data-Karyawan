@@ -9,6 +9,7 @@ import { Prisma } from '../../generated/prisma/client.js';
 import type { PrismaService } from '../../prisma/prisma.service.js';
 import type { AuditService } from '../audit/audit.service.js';
 import { PayrollItemsService } from './payroll-items.service.js';
+import { eventsMock } from '../../../test/fixtures/events.js';
 
 const d = (value: string) => new Prisma.Decimal(value);
 const ITEM = '0196b0c4-7c2a-7d3e-9a51-2f7a4c1d9e81';
@@ -75,11 +76,13 @@ function setup(status: 'DRAFT' | 'FINAL' | 'PAID' = 'DRAFT') {
       .fn<AuditService['recordChange']>()
       .mockResolvedValue(undefined),
   };
+  const { emit, events } = eventsMock();
   const service = new PayrollItemsService(
     { client } as unknown as PrismaService,
     audit as unknown as AuditService,
+    events,
   );
-  return { service, client, audit };
+  return { service, client, audit, emit };
 }
 
 const updateData = (mock: { mock: { calls: QueryArgs[][] } }) =>
@@ -173,5 +176,16 @@ describe('PayrollItemsService.update', () => {
     await expect(service.update(ITEM, { bonus: '1' })).rejects.toThrow(
       NotFoundException,
     );
+  });
+});
+
+describe('PayrollItemsService: event internal', () => {
+  it('ubah slip memancarkan payroll.changed', async () => {
+    const { service, emit } = setup();
+    await service.update(ITEM, { bonus: '1' });
+    expect(emit).toHaveBeenCalledWith('payroll.changed', {
+      periodId: expect.any(String),
+      reason: 'item_update',
+    });
   });
 });

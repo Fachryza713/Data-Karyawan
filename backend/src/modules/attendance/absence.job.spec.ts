@@ -5,6 +5,7 @@ import type { PrismaService } from '../../prisma/prisma.service.js';
 import type { RedisLockService } from '../../redis/redis-lock.service.js';
 import type { HolidayService } from '../settings/holiday.service.js';
 import { AbsenceJob } from './absence.job.js';
+import { eventsMock } from '../../../test/fixtures/events.js';
 
 const day = (value: string) => new Date(`${value}T00:00:00.000Z`);
 
@@ -35,13 +36,15 @@ function setup() {
   };
   // 26 Nov 2026 23:59 WIB.
   const clock = { now: () => new Date('2026-11-26T16:59:00.000Z') };
+  const { emit, events } = eventsMock();
   const job = new AbsenceJob(
     { client } as unknown as PrismaService,
     holidays as unknown as HolidayService,
     lock as unknown as RedisLockService,
     clock,
+    events,
   );
-  return { job, client, holidays, lock };
+  return { job, client, holidays, lock, emit };
 }
 
 const firstArgs = (mock: { mock: { calls: QueryArgs[][] } }) =>
@@ -140,5 +143,23 @@ describe('AbsenceJob.run (lock Redis)', () => {
       'lock:attendance:mark-absent:2026-11-26',
       'token-1',
     );
+  });
+});
+
+describe('AbsenceJob.run: event internal', () => {
+  it('ada yang ditandai alpa: attendance.changed; tidak ada: tanpa event', async () => {
+    const { job, emit, client } = setup();
+    await expect(job.run('2026-11-26')).resolves.toEqual({
+      ran: true,
+      marked: 2,
+    });
+    expect(emit.mock.calls).toEqual([
+      ['attendance.changed', { date: '2026-11-26', reason: 'absence_job' }],
+    ]);
+
+    emit.mockClear();
+    client.employee.findMany.mockResolvedValue([]);
+    await job.run('2026-11-27');
+    expect(emit).not.toHaveBeenCalled();
   });
 });

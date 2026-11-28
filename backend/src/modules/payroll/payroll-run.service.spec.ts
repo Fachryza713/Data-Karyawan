@@ -11,6 +11,7 @@ import type { AuditService } from '../audit/audit.service.js';
 import type { PayrollConfigService } from './payroll-config.service.js';
 import type { ResolvedRates } from './payroll-rules.js';
 import { PayrollRunService } from './payroll-run.service.js';
+import { eventsMock } from '../../../test/fixtures/events.js';
 
 const d = (value: string) => new Prisma.Decimal(value);
 const PERIOD = '0196b0c4-7c2a-7d3e-9a51-2f7a4c1d9e80';
@@ -152,12 +153,14 @@ function setup(
       .fn<PayrollConfigService['ratesOn']>()
       .mockResolvedValue(RESOLVED),
   };
+  const { emit, events } = eventsMock();
   const service = new PayrollRunService(
     { client } as unknown as PrismaService,
     audit as unknown as AuditService,
     configs as unknown as PayrollConfigService,
+    events,
   );
-  return { service, client, audit, configs, upserted };
+  return { service, client, audit, configs, upserted, emit };
 }
 
 describe('PayrollRunService.run', () => {
@@ -309,5 +312,16 @@ describe('PayrollRunService.run', () => {
     await expect(service.run(PERIOD)).rejects.toThrow(
       UnprocessableEntityException,
     );
+  });
+});
+
+describe('PayrollRunService: event internal', () => {
+  it('run sukses memancarkan payroll.changed', async () => {
+    const { service, emit } = setup();
+    await service.run(PERIOD);
+    expect(emit).toHaveBeenCalledWith('payroll.changed', {
+      periodId: PERIOD,
+      reason: 'run',
+    });
   });
 });

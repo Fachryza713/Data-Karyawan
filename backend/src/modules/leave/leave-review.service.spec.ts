@@ -16,6 +16,7 @@ import type { LeaveBalanceService } from './leave-balance.service.js';
 import { LeaveMessages } from './leave.constants.js';
 import type { HrLeaveRequestRow } from './leave.mapper.js';
 import { LeaveReviewService } from './leave-review.service.js';
+import { eventsMock } from '../../../test/fixtures/events.js';
 
 const REQUEST = '0196b0c4-7c2a-7d3e-9a51-2f7a4c1d9e60';
 const EMPLOYEE = '0196b0c4-7c2a-7d3e-9a51-2f7a4c1d9e10';
@@ -161,6 +162,7 @@ function setup(review: ReviewRow = reviewRow()) {
       .fn<LeaveBalanceService['summary']>()
       .mockResolvedValue(balanceSummary),
   };
+  const { emit, events } = eventsMock();
   const service = new LeaveReviewService(
     { client } as unknown as PrismaService,
     holidays as unknown as HolidayService,
@@ -168,8 +170,9 @@ function setup(review: ReviewRow = reviewRow()) {
     audit as unknown as AuditService,
     balances as unknown as LeaveBalanceService,
     { now: () => NOW },
+    events,
   );
-  return { service, client, holidays, storage, audit, balances };
+  return { service, client, holidays, storage, audit, balances, emit };
 }
 
 const firstArgs = (mock: { mock: { calls: QueryArgs[][] } }) =>
@@ -499,5 +502,52 @@ describe('LeaveReviewService.findOne', () => {
     await expect(service.findOne(REQUEST)).rejects.toThrow(
       new NotFoundException(LeaveMessages.notFound),
     );
+  });
+});
+
+describe('LeaveReviewService: event internal', () => {
+  it('approve: leave.request.reviewed ke karyawan pengaju, lalu attendance.changed (baris cuti)', async () => {
+    const { service, client, emit } = setup();
+
+    await service.approve(REQUEST, hr, 'Selamat berlibur');
+
+    expect(emit.mock.calls).toEqual([
+      [
+        'leave.request.reviewed',
+        {
+          requestId: REQUEST,
+          employeeUserId: EMPLOYEE_USER,
+          kind: 'LEAVE',
+          leaveTypeName: null,
+          status: 'APPROVED',
+          startDate: '2026-12-07',
+          endDate: '2026-12-09',
+          reviewNote: 'Selamat berlibur',
+        },
+      ],
+      ['attendance.changed', { date: '2026-12-07', reason: 'leave_approved' }],
+    ]);
+    expect(client.$transaction.mock.invocationCallOrder[0]).toBeLessThan(
+      emit.mock.invocationCallOrder[0],
+    );
+  });
+
+  it('reject: status REJECTED + catatan; keputusan yang gagal tidak memancarkan event', async () => {
+    const { service, emit } = setup();
+    await service.reject(REQUEST, hr, 'Bentrok jadwal rilis');
+    expect(emit.mock.calls).toEqual([
+      [
+        'leave.request.reviewed',
+        expect.objectContaining({
+          employeeUserId: EMPLOYEE_USER,
+          status: 'REJECTED',
+          reviewNote: 'Bentrok jadwal rilis',
+        }),
+      ],
+    ]);
+
+    const own = setup(reviewRow({ employee: { userId: hr.id } }));
+    await expect(own.service.reject(REQUEST, hr, 'x')).rejects.toThrow();
+    expect(own.emit).not.toHaveBeenCalled();
   });
 });

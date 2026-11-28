@@ -106,6 +106,9 @@ export class IntegrationFixtures {
     await extra?.(this.client);
     // Skor ikut terhapus (cascade).
     await this.client.kpiReview.deleteMany({ where: { employeeId } });
+    await this.client.attendanceMonthlyRecap.deleteMany({
+      where: { employeeId },
+    });
     await this.client.payrollItem.deleteMany({ where: { employeeId } });
     await this.client.salaryStructure.deleteMany({ where: { employeeId } });
     await this.client.benefit.deleteMany({ where: { employeeId } });

@@ -13,6 +13,7 @@ import {
   PAYSLIP_PDF_JOB_OPTIONS,
   type PayslipPdfJobData,
 } from './payslip-pdf.queue.js';
+import { eventsMock } from '../../../test/fixtures/events.js';
 
 const d = (value: string) => new Prisma.Decimal(value);
 const ITEM = '0196b0c4-7c2a-7d3e-9a51-2f7a4c1d9e81';
@@ -45,7 +46,7 @@ function itemRow(overrides: Record<string, unknown> = {}) {
     slipStatus: 'QUEUED',
     updatedAt: UPDATED_AT,
     period: { period: '2026-11', status: 'FINAL' },
-    employee: { user: { email: 'raditya@bluerose.test' } },
+    employee: { user: { id: 'user-raditya', email: 'raditya@bluerose.test' } },
     ...overrides,
   };
 }
@@ -67,14 +68,16 @@ function setup() {
     enqueue: jest.fn<MailQueue['enqueue']>().mockResolvedValue(undefined),
   };
   const config = { get: () => 'http://localhost:5173/' };
+  const { emit, events } = eventsMock();
   const processor = new PayslipPdfProcessor(
     { client } as unknown as PrismaService,
     storage as unknown as StorageService,
     mailQueue as unknown as MailQueue,
     { now: () => NOW },
     config as unknown as ConfigService,
+    events,
   );
-  return { processor, client, storage, mailQueue };
+  return { processor, client, storage, mailQueue, emit };
 }
 
 /** Job seperti yang diberikan BullMQ ke processor di percobaan ke-(attemptsMade + 1). */
@@ -290,5 +293,33 @@ describe('PayslipPdfProcessor', () => {
     client.payrollItem.updateMany.mockRejectedValue(new Error('DB down'));
 
     await expect(processor.process(job(3))).rejects.toThrow('MinIO timeout');
+  });
+});
+
+describe('PayslipPdfProcessor: event slip siap', () => {
+  it('READY + notify: payslip.ready untuk pemilik slip (notifikasi in-app)', async () => {
+    const { processor, emit } = setup();
+    await processor.process(job());
+    expect(emit.mock.calls).toEqual([
+      [
+        'payslip.ready',
+        {
+          payrollItemId: ITEM,
+          employeeUserId: 'user-raditya',
+          period: '2026-11',
+        },
+      ],
+    ]);
+  });
+
+  it('notify false, dilewati, atau gagal: tanpa event', async () => {
+    const regenerate = setup();
+    await regenerate.processor.process(job(0, { notify: false }));
+    expect(regenerate.emit).not.toHaveBeenCalled();
+
+    const failed = setup();
+    failed.storage.putObject.mockRejectedValue(new Error('MinIO timeout'));
+    await expect(failed.processor.process(job(3))).rejects.toThrow();
+    expect(failed.emit).not.toHaveBeenCalled();
   });
 });

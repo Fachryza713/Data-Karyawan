@@ -20,6 +20,7 @@ import { PayslipsService } from '../../src/modules/payroll/payslips.service.js';
 import type { StorageService } from '../../src/modules/storage/storage.service.js';
 import { FakeQueue } from '../fixtures/queue.js';
 import { IntegrationFixtures } from './fixtures.js';
+import { eventsMock } from '../fixtures/events.js';
 
 /**
  * Payroll di PostgreSQL asli: run idempoten (berurutan dan paralel),
@@ -97,19 +98,26 @@ describe('Payroll (integration, PostgreSQL asli)', () => {
   }
 
   beforeAll(async () => {
+    const { events } = eventsMock();
     await removePeriods();
     const audit = new AuditService(fx.prisma);
     const configs = new PayrollConfigService(fx.prisma, audit, clock);
     compensation = new CompensationService(fx.prisma, audit, clock);
-    runs = new PayrollRunService(fx.prisma, audit, configs);
+    runs = new PayrollRunService(fx.prisma, audit, configs, events);
     payslipPdf = new PayslipPdfService(
       fx.prisma,
       audit,
       new PayslipPdfQueue(queue as unknown as PayslipQueueClient),
       storage as unknown as StorageService,
     );
-    periods = new PayrollPeriodsService(fx.prisma, audit, clock, payslipPdf);
-    items = new PayrollItemsService(fx.prisma, audit);
+    periods = new PayrollPeriodsService(
+      fx.prisma,
+      audit,
+      clock,
+      payslipPdf,
+      events,
+    );
+    items = new PayrollItemsService(fx.prisma, audit, events);
     payslips = new PayslipsService(
       fx.prisma,
       storage as unknown as StorageService,
