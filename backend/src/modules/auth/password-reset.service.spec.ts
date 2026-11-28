@@ -1,6 +1,7 @@
 import { jest } from '@jest/globals';
 import { BadRequestException, Logger } from '@nestjs/common';
 import type { ConfigService } from '@nestjs/config';
+import type { Env } from '../../config/env.validation.js';
 import { verify } from 'argon2';
 import type { PrismaService } from '../../prisma/prisma.service.js';
 import type { AuditService } from '../audit/audit.service.js';
@@ -79,7 +80,7 @@ function setup(options: { user?: unknown; reset?: unknown } = {}) {
     refreshTokens as unknown as RefreshTokenService,
     mail as unknown as MailService,
     audit as unknown as AuditService,
-    config as unknown as ConfigService,
+    config as unknown as ConfigService<Env, true>,
   );
   return {
     service,

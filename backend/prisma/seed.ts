@@ -25,6 +25,7 @@ import {
   normalizeEmail,
 } from '../src/common/validation/formats.js';
 import { Prisma, PrismaClient } from '../src/generated/prisma/client.js';
+import type { BenefitStatus } from '../src/generated/prisma/enums.js';
 import {
   ADMIN_CONTACT,
   DEPARTMENTS,
@@ -302,7 +303,7 @@ async function seedCompensation(
   if ((await tx.benefit.count({ where: { employeeId } })) === 0) {
     // Nomor kartu fiktif dari NIP (13 digit BPJS Kes, 11 digit BPJS TK).
     const digits = employee.nip.replace(/\D/g, '');
-    const status = active ? 'ACTIVE' : 'INACTIVE';
+    const status: BenefitStatus = active ? 'ACTIVE' : 'INACTIVE';
     await tx.benefit.createMany({
       data: [
         {

@@ -1,5 +1,7 @@
 # Backend HRIS Blue Rose Tech
 
+[![Backend CI](https://github.com/Fachryza713/Data-Karyawan/actions/workflows/backend.yml/badge.svg?branch=master)](https://github.com/Fachryza713/Data-Karyawan/actions/workflows/backend.yml)
+
 REST API untuk HRIS Blue Rose Tech: NestJS 12 (TypeScript strict, ESM) + PostgreSQL 16 + Prisma 7, Redis 7 (BullMQ), storage S3-compatible, dan SMTP. Konteks fitur ada di PRD (`../PRD — HRIS Blue Rose Tech.md`).
 
 Status: **fondasi + skema inti + auth + data karyawan + pengaturan HR + absensi**. Yang sudah ada: validasi env, logging, format error, Swagger, health check, Docker, CI, skema database inti (akun, karyawan, master organisasi, libur, audit log, pengaturan), seed data demo, ERD, auth (login JWT, refresh token berotasi, lupa/reset password, guard role, rate limit), serta data karyawan (CRUD HR dengan soft delete/restore dan email undangan, master departemen/jabatan, profil sendiri dan foto lewat presigned URL, audit log `@Audit`), dan pengaturan HR (lokasi kantor, shift, hari libur, kontak bantuan, kalender hari kerja `HolidayService`), dan absensi GPS (clock-in/out dengan radius kantor, log dan ekspor CSV HR, job alpa harian).
@@ -83,10 +85,12 @@ Konfigurasi environment tidak valid (2 masalah):
 | `npm run build`                        | Compile ke `dist/`                                           |
 | `npm run lint`                         | ESLint + cek format Prettier                                 |
 | `npm run lint:fix`                     | Perbaiki lint dan format                                     |
+| `npm run typecheck`                    | Cek tipe TypeScript `src`, `test`, `prisma`, `scripts`       |
 | `npm test`                             | Unit test (`src/**/*.spec.ts`)                               |
-| `npm run test:e2e`                     | Test e2e (`test/`), dependensi di-mock, tanpa Docker         |
+| `npm run test:e2e`                     | Test e2e wiring (`test/*.e2e-spec.ts`), dependensi di-mock   |
+| `npm run test:e2e:db`                  | E2E alur utama + keamanan, PostgreSQL dan Redis asli         |
 | `npm run test:int`                     | Integration test dengan PostgreSQL asli (cuti, payroll, KPI) |
-| `npm run test:cov`                     | Unit test + coverage                                         |
+| `npm run test:cov`                     | Unit test + coverage (gagal jika logika inti < 80%)          |
 | `npx prisma migrate dev --name <nama>` | Buat dan terapkan migrasi baru                               |
 | `npm run db:seed`                      | Isi data demo (idempoten, aman dijalankan ulang)             |
 | `npm run erd`                          | Gambar ulang ERD ke `../docs/erd.svg`                        |
@@ -125,7 +129,11 @@ backend/
 │   ├── common/events/          event internal (@nestjs/event-emitter) + DomainEvents bertipe
 │   ├── modules/                modul fitur: auth, audit, mail, storage, employees, organization, settings, attendance, leave, payroll, kpi, notifications, dashboard, health
 │   └── generated/prisma/       hasil prisma generate (tidak di-commit)
-└── test/                       test e2e dan fixtures/ (data mock bersama unit test)
+└── test/
+    ├── *.e2e-spec.ts           e2e wiring (Prisma/Redis mock)
+    ├── e2e/                    E2E dengan PostgreSQL + Redis asli (harness, seed, fake storage/email)
+    ├── integration/            integration test PostgreSQL (race condition, constraint)
+    └── fixtures/               data mock bersama unit test
 ```
 
 ## Konvensi
@@ -436,6 +444,42 @@ Modul tidak saling memanggil untuk efek samping. Service memancarkan event berti
 - Tabel `attendance_monthly_recaps` (`@@unique([employeeId, period])`): hadir (ada absen masuk), terlambat (absen masuk dengan menit terlambat > 0), cuti, sakit, izin, alpa, total menit terlambat.
 - Dihitung dengan **satu** `INSERT ... SELECT ... GROUP BY employee_id ... ON CONFLICT DO UPDATE`, jadi aman diulang; rekap karyawan yang tidak lagi punya absensi di bulan itu dihapus di transaksi yang sama.
 - Job tanggal 1 pukul 01:00 WIB untuk bulan sebelumnya, `POST /attendance-recaps/:period/rebuild`, keduanya di bawah lock Redis per periode (sedang berjalan = 409). `GET /attendance-recaps?period=` (pagination, filter departemen) dan `GET /attendance-recaps/:period/export` (CSV UTF-8 dengan BOM).
+
+## Testing dan CI
+
+| Lapisan                 | Perintah                        | Butuh                         |
+| ----------------------- | ------------------------------- | ----------------------------- |
+| Unit (+ coverage)       | `npm test` / `npm run test:cov` | -                             |
+| E2E wiring              | `npm run test:e2e`              | -                             |
+| Integration             | `npm run test:int`              | `postgres-test`               |
+| E2E alur utama/keamanan | `npm run test:e2e:db`           | `postgres-test`, `redis-test` |
+
+### E2E dengan database asli (`test/e2e/`)
+
+```bash
+docker compose --profile test up -d postgres-test redis-test   # dari root repo, data di tmpfs
+cd backend
+npm run test:e2e:db
+```
+
+- Default `E2E_DATABASE_URL=postgresql://hris:hris@localhost:5433/hris_e2e_test` dan `E2E_REDIS_URL=redis://localhost:6380/0`. Nama database wajib mengandung "test" dan Redis development (port 6379 db 0) ditolak, karena isinya dikosongkan setiap test.
+- `globalSetup` menjalankan `prisma migrate deploy` (database dibuat jika belum ada). Sebelum setiap test: `TRUNCATE` semua tabel kecuali data referensi dari migrasi (`leave_types`, `payroll_configs`), `FLUSHDB` Redis, lalu seed minimal (`test/e2e/seed.ts`: 1 HR, 2 karyawan, kantor, shift, saldo cuti).
+- Aplikasi = `AppModule` + `configureApp` (sama dengan `main.ts`). Yang diganti hanya jam (`TestClock`, Senin 7 Desember 2026 08:00 WIB, bisa dimajukan), storage S3, dan email (in-memory). Queue BullMQ memakai Redis test.
+- `harness.loginAs('hr' | 'employee' | 'employee2')` login lewat `POST /auth/login` dan mengembalikan agent supertest dengan header `Authorization` dan cookie refresh.
+- Skenario: login/refresh berotasi/reuse token lama, absen radius + WFH, cuti tahunan + saldo + absensi `LEAVE`, payroll run idempoten + bonus + finalize + slip karyawan, soft delete karyawan.
+- Keamanan: route dibaca dari metadata decorator (`test/e2e/routes.ts`). Setiap route wajib `@Public`, `@Roles`, atau terdaftar di `ANY_ROLE_ROUTES`; karyawan 403 di semua route `@Roles(HR)`; tanpa token 401; semua route punya summary Swagger. Juga IDOR (ID karyawan lain), isi `GET /me` tidak memuat data orang lain, field asing 400, rate limit login (percobaan ke-6 = 429). Setiap response di suite diperiksa tidak memuat `passwordHash`/`tokenHash`.
+
+### Coverage
+
+`coverageThreshold` di `jest.config.js`: minimal 80% (statements, branches, functions, lines) untuk `PayrollCalculator`, `GeoService`, logika status cuti (`leave-rules.ts`, `leave-review.service.ts`), dan auth (`auth.service.ts`, `refresh-token.service.ts`, `account-policy.ts`). Laporan HTML di `coverage/lcov-report/index.html`.
+
+### CI (`.github/workflows/backend.yml`)
+
+- **Lint, typecheck, unit test + coverage, audit**: `npm run lint`, `npm run typecheck`, `npm run build`, `npm run test:cov` (laporan coverage disimpan sebagai artifact `coverage-unit`), `npm audit --audit-level=high`.
+- **E2E + integration**: service container PostgreSQL 16 dan Redis 7, `prisma migrate deploy`, `test:int`, `test:e2e`, `test:e2e:db`.
+- **Docker image (prod)**: `docker build --target prod`, lalu cek isi image (hanya `dist` + dependency produksi, bukan root).
+
+`npm audit`: advisory high `effect` (ReDoS, dependency Prisma CLI) ditutup dengan `overrides` ke 3.22.5 di `package.json`.
 
 ## Image produksi
 

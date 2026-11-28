@@ -9,6 +9,7 @@ import {
 import { authThrottleTracker } from './guards/auth-throttler.guard.js';
 import { RefreshCookie, refreshCookieOptions } from './refresh-cookie.js';
 import type { ConfigService } from '@nestjs/config';
+import type { Env } from '../../config/env.validation.js';
 
 describe('canHoldSession', () => {
   it.each([
@@ -77,7 +78,7 @@ describe('cookie refresh token', () => {
   it('read mengabaikan cookie kosong atau tidak ada', () => {
     const config = {
       get: (key: string) => (key === 'NODE_ENV' ? 'test' : 'lax'),
-    } as unknown as ConfigService;
+    } as unknown as ConfigService<Env, true>;
     const cookie = new RefreshCookie(config);
     const req = (cookies?: Record<string, string>) =>
       ({ cookies }) as unknown as Request;

@@ -110,6 +110,7 @@ describe('slip', () => {
       } catch (e) {
         return e as UnprocessableEntityException;
       }
+      return undefined;
     })();
     expect(error?.getResponse()).toMatchObject({
       message: PayrollMessages.negativeNetAtFinalize,
@@ -165,6 +166,7 @@ describe('resolveRates', () => {
       } catch (e) {
         return e as UnprocessableEntityException;
       }
+      return undefined;
     })();
     expect(error).toBeInstanceOf(UnprocessableEntityException);
     expect(error?.getResponse()).toMatchObject({

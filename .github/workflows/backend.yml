@@ -5,10 +5,12 @@ on:
     branches: [master]
     paths:
       - 'backend/**'
+      - 'docker-compose.yml'
       - '.github/workflows/backend.yml'
   pull_request:
     paths:
       - 'backend/**'
+      - 'docker-compose.yml'
       - '.github/workflows/backend.yml'
 
 concurrency:
@@ -20,7 +22,7 @@ permissions:
 
 jobs:
   ci:
-    name: Lint, build, unit test
+    name: Lint, typecheck, unit test + coverage, audit
     runs-on: ubuntu-latest
     timeout-minutes: 15
     defaults:
@@ -43,21 +45,37 @@ jobs:
       - name: Lint
         run: npm run lint
 
+      # src + test + prisma + scripts (ts-jest tidak mengecek tipe file test).
+      - name: Typecheck
+        run: npm run typecheck
+
       - name: Build
         run: npm run build
 
-      - name: Unit test
-        run: npm test -- --ci
+      # coverageThreshold di jest.config.js: gagal jika logika inti < 80%.
+      - name: Unit test + coverage
+        run: npm run test:cov -- --ci
 
-  integration:
-    name: Integration test (PostgreSQL)
+      - name: Upload coverage
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: coverage-unit
+          path: backend/coverage/
+          retention-days: 14
+
+      - name: npm audit (high)
+        run: npm audit --audit-level=high
+
+  e2e:
+    name: E2E + integration (PostgreSQL, Redis)
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     defaults:
       run:
         working-directory: backend
 
-    # Database khusus test, sama dengan service postgres-test di docker-compose.yml.
+    # Sama dengan service postgres-test dan redis-test di docker-compose.yml.
     services:
       postgres:
         image: postgres:16-alpine
@@ -72,9 +90,20 @@ jobs:
           --health-interval 5s
           --health-timeout 5s
           --health-retries 10
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6380:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
 
     env:
       TEST_DATABASE_URL: postgresql://hris:hris@localhost:5433/hris_test
+      E2E_DATABASE_URL: postgresql://hris:hris@localhost:5433/hris_e2e_test
+      E2E_REDIS_URL: redis://localhost:6380/0
       TZ: Asia/Jakarta
 
     steps:
@@ -89,6 +118,38 @@ jobs:
       - name: Install
         run: npm ci
 
-      # globalSetup menjalankan `prisma migrate deploy` ke TEST_DATABASE_URL.
+      # Membuat database E2E dan menerapkan migrasi, sama seperti deploy
+      # production. globalSetup test:int/test:e2e:db juga menjalankannya.
+      - name: Prisma migrate deploy
+        run: npx prisma migrate deploy
+        env:
+          DATABASE_URL: ${{ env.E2E_DATABASE_URL }}
+
       - name: Integration test
         run: npm run test:int -- --ci
+
+      # Wiring aplikasi utuh dengan Prisma/Redis mock.
+      - name: E2E (mock)
+        run: npm run test:e2e -- --ci
+
+      # Alur utama + uji keamanan di atas PostgreSQL dan Redis asli.
+      - name: E2E (database)
+        run: npm run test:e2e:db -- --ci
+
+  docker:
+    name: Docker image (prod)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Build image prod
+        run: docker build --target prod -t hris-backend:ci backend
+
+      - name: Image berisi build dan dependency produksi saja
+        run: |
+          docker run --rm --entrypoint sh hris-backend:ci -c '
+            test -f dist/main.js && test -f dist/worker.js &&
+            test ! -d node_modules/jest && test ! -d src &&
+            test "$(id -u)" != 0'

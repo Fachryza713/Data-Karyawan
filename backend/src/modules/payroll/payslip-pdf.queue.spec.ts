@@ -83,7 +83,7 @@ describe('PayslipPdfQueue', () => {
   it(`Redis tidak merespons ${ENQUEUE_TIMEOUT_MS} ms: enqueue gagal (tidak menggantung)`, async () => {
     jest.useFakeTimers();
     const { queue, producer } = setup();
-    queue.getJob.mockReturnValue(new Promise(() => undefined));
+    queue.getJob.mockReturnValue(new Promise<never>(() => undefined));
 
     const pending = producer.enqueue(jobs);
     jest.advanceTimersByTime(ENQUEUE_TIMEOUT_MS);
