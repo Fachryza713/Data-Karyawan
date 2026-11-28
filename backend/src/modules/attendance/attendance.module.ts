@@ -4,6 +4,9 @@ import { ApprovedRemoteWorkPolicy } from '../leave/approved-remote-work.policy.j
 import { LeaveModule } from '../leave/leave.module.js';
 import { SettingsModule } from '../settings/settings.module.js';
 import { AbsenceJob } from './absence.job.js';
+import { AttendanceRecapJob } from './attendance-recap.job.js';
+import { AttendanceRecapService } from './attendance-recap.service.js';
+import { AttendanceRecapsController } from './attendance-recaps.controller.js';
 import { AttendanceReportService } from './attendance-report.service.js';
 import { AttendanceService } from './attendance.service.js';
 import { AttendancesController } from './attendances.controller.js';
@@ -19,15 +22,23 @@ import { REMOTE_WORK_POLICY } from './remote-work.policy.js';
  */
 @Module({
   imports: [SettingsModule, LeaveModule],
-  controllers: [MyAttendanceController, AttendancesController],
+  controllers: [
+    MyAttendanceController,
+    AttendancesController,
+    AttendanceRecapsController,
+  ],
   providers: [
     AttendanceService,
     AttendanceReportService,
     AbsenceJob,
+    AttendanceRecapService,
+    AttendanceRecapJob,
     GeoService,
     Clock,
     // AttendanceService hanya mengenal interface RemoteWorkPolicy.
     { provide: REMOTE_WORK_POLICY, useExisting: ApprovedRemoteWorkPolicy },
   ],
+  // Ringkasan kehadiran hari ini untuk beranda HR (DashboardModule).
+  exports: [AttendanceReportService],
 })
 export class AttendanceModule {}

@@ -16,6 +16,7 @@ import type { LeaveBalanceService } from './leave-balance.service.js';
 import { LeaveMessages } from './leave.constants.js';
 import type { LeaveRequestRow } from './leave.mapper.js';
 import { LeaveRequestsService } from './leave-requests.service.js';
+import { eventsMock } from '../../../test/fixtures/events.js';
 
 const USER = '0196b0c4-7c2a-7d3e-9a51-2f7a4c1d9e11';
 const EMPLOYEE = '0196b0c4-7c2a-7d3e-9a51-2f7a4c1d9e10';
@@ -96,11 +97,12 @@ function setup() {
       findMany: queryMock().mockResolvedValue([]),
       count: queryMock().mockResolvedValue(0),
       create: queryMock().mockImplementation((args) =>
-        Promise.resolve(
-          requestRow({
+        Promise.resolve({
+          ...requestRow({
             ...(args.data as Partial<LeaveRequestRow>),
           }),
-        ),
+          employee: { fullName: 'Raditya Pratama' },
+        }),
       ),
       updateMany: queryMock().mockResolvedValue({ count: 1 }),
       findUniqueOrThrow: queryMock().mockResolvedValue(
@@ -145,6 +147,7 @@ function setup() {
       .fn<LeaveBalanceService['snapshot']>()
       .mockResolvedValue({ year: 2026, quota: 12, used: 4 }),
   };
+  const { emit, events } = eventsMock();
   const service = new LeaveRequestsService(
     { client } as unknown as PrismaService,
     holidays as unknown as HolidayService,
@@ -152,8 +155,9 @@ function setup() {
     audit as unknown as AuditService,
     balances as unknown as LeaveBalanceService,
     { now: () => NOW },
+    events,
   );
-  return { service, client, holidays, storage, audit, balances };
+  return { service, client, holidays, storage, audit, balances, emit };
 }
 
 const firstArgs = (mock: { mock: { calls: QueryArgs[][] } }) =>
@@ -656,5 +660,38 @@ describe('LeaveRequestsService.listLeaveTypes', () => {
     expect(firstArgs(client.leaveType.findMany).orderBy).toEqual({
       code: 'asc',
     });
+  });
+});
+
+describe('LeaveRequestsService: event internal', () => {
+  it('submit: leave.request.submitted (untuk notifikasi HR) setelah transaksi commit', async () => {
+    const { service, client, emit } = setup();
+
+    await service.submit(USER, annualDto());
+
+    expect(emit).toHaveBeenCalledTimes(1);
+    expect(emit.mock.calls[0]).toEqual([
+      'leave.request.submitted',
+      {
+        requestId: expect.any(String),
+        employeeUserId: USER,
+        employeeName: 'Raditya Pratama',
+        kind: 'LEAVE',
+        leaveTypeName: expect.any(String),
+        startDate: '2026-12-07',
+        endDate: '2026-12-09',
+      },
+    ]);
+    expect(client.$transaction.mock.invocationCallOrder[0]).toBeLessThan(
+      emit.mock.invocationCallOrder[0],
+    );
+  });
+
+  it('submit yang ditolak validasi tidak memancarkan event', async () => {
+    const { service, emit } = setup();
+    await expect(
+      service.submit(USER, { ...annualDto(), endDate: '2026-12-01' }),
+    ).rejects.toThrow();
+    expect(emit).not.toHaveBeenCalled();
   });
 });

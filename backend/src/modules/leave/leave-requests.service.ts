@@ -1,3 +1,5 @@
+import { AppEvents } from '../../common/events/app-events.js';
+import { DomainEvents } from '../../common/events/domain-events.js';
 import {
   BadRequestException,
   ConflictException,
@@ -91,6 +93,7 @@ export class LeaveRequestsService {
     private readonly audit: AuditService,
     private readonly balances: LeaveBalanceService,
     private readonly clock: Clock,
+    private readonly events: DomainEvents,
   ) {}
 
   async listLeaveTypes(): Promise<LeaveTypeResponseDto[]> {
@@ -154,7 +157,10 @@ export class LeaveRequestsService {
             destination: dto.destination ?? null,
             attachmentKey: dto.attachmentKey ?? null,
           },
-          select: LEAVE_REQUEST_SELECT,
+          select: {
+            ...LEAVE_REQUEST_SELECT,
+            employee: { select: { fullName: true } },
+          },
         });
         await this.audit.recordChange(
           {
@@ -165,6 +171,15 @@ export class LeaveRequestsService {
           tx,
         );
         return created;
+      });
+      this.events.emit(AppEvents.leaveRequestSubmitted, {
+        requestId: row.id,
+        employeeUserId: userId,
+        employeeName: row.employee.fullName,
+        kind: row.kind,
+        leaveTypeName: row.leaveType?.name ?? null,
+        startDate: range.start,
+        endDate: range.end,
       });
       return toLeaveRequestDto(row);
     } catch (error) {
@@ -267,6 +282,7 @@ export class LeaveRequestsService {
         select: LEAVE_REQUEST_SELECT,
       });
     });
+    this.events.emit(AppEvents.leaveRequestCancelled, { requestId: id });
     return toLeaveRequestDto(row);
   }
 

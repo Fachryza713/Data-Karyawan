@@ -22,6 +22,7 @@ import {
   createPrismaClient,
   type PrismaService,
 } from '../../src/prisma/prisma.service.js';
+import { eventsMock } from '../fixtures/events.js';
 
 /**
  * Approval cuti di PostgreSQL asli: race kuota, approve ganda, dan izin WFH
@@ -107,6 +108,8 @@ describe('Approval cuti (integration, PostgreSQL asli)', () => {
     const balances = new LeaveBalanceService(prisma, clock);
     // Skenario di sini tanpa lampiran: storage tidak pernah dipanggil.
     const storage = {} as StorageService;
+    // Event (notifikasi, cache dashboard) tidak diuji di sini.
+    const { events } = eventsMock();
     requests = new LeaveRequestsService(
       prisma,
       holidays,
@@ -114,6 +117,7 @@ describe('Approval cuti (integration, PostgreSQL asli)', () => {
       audit,
       balances,
       clock,
+      events,
     );
     reviews = new LeaveReviewService(
       prisma,
@@ -122,6 +126,7 @@ describe('Approval cuti (integration, PostgreSQL asli)', () => {
       audit,
       balances,
       clock,
+      events,
     );
     attendance = new AttendanceService(
       prisma,
@@ -129,6 +134,7 @@ describe('Approval cuti (integration, PostgreSQL asli)', () => {
       new GeoService(),
       clock,
       new ApprovedRemoteWorkPolicy(prisma),
+      events,
     );
 
     const department = await client.department.create({

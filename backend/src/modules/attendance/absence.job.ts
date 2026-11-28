@@ -1,3 +1,5 @@
+import { AppEvents } from '../../common/events/app-events.js';
+import { DomainEvents } from '../../common/events/domain-events.js';
 import { Injectable, Logger } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
 import { Clock } from '../../common/time/clock.js';
@@ -34,6 +36,7 @@ export class AbsenceJob {
     private readonly holidays: HolidayService,
     private readonly lock: RedisLockService,
     private readonly clock: Clock,
+    private readonly events: DomainEvents,
   ) {}
 
   @Cron(MARK_ABSENT_CRON, {
@@ -73,6 +76,12 @@ export class AbsenceJob {
     try {
       const marked = await this.markAbsent(date);
       this.logger.log(`Penandaan alpa ${date}: ${marked} karyawan`);
+      if (marked > 0) {
+        this.events.emit(AppEvents.attendanceChanged, {
+          date,
+          reason: 'absence_job',
+        });
+      }
       return { ran: true, marked };
     } catch (error) {
       this.logger.error(

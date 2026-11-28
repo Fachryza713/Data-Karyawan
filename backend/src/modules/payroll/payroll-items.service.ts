@@ -1,3 +1,5 @@
+import { AppEvents } from '../../common/events/app-events.js';
+import { DomainEvents } from '../../common/events/domain-events.js';
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { parseMoney } from '../../common/money/money.js';
 import { PrismaService } from '../../prisma/prisma.service.js';
@@ -21,6 +23,7 @@ export class PayrollItemsService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly audit: AuditService,
+    private readonly events: DomainEvents,
   ) {}
 
   /**
@@ -94,6 +97,10 @@ export class PayrollItemsService {
         tx,
       );
       return updated;
+    });
+    this.events.emit(AppEvents.payrollChanged, {
+      periodId: located.periodId,
+      reason: 'item_update',
     });
     return toPayrollItemDto(row);
   }

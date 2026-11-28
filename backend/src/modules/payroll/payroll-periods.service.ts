@@ -1,3 +1,5 @@
+import { AppEvents } from '../../common/events/app-events.js';
+import { DomainEvents } from '../../common/events/domain-events.js';
 import {
   ConflictException,
   Injectable,
@@ -65,6 +67,7 @@ export class PayrollPeriodsService {
     private readonly audit: AuditService,
     private readonly clock: Clock,
     private readonly payslipPdf: PayslipPdfService,
+    private readonly events: DomainEvents,
   ) {}
 
   /** Buat periode DRAFT kosong; isi dengan POST /payroll-periods/:id/run. */
@@ -85,6 +88,10 @@ export class PayrollPeriodsService {
           tx,
         );
         return created;
+      });
+      this.events.emit(AppEvents.payrollChanged, {
+        periodId: row.id,
+        reason: 'create',
       });
       return toPayrollPeriodDto(row, emptySummary());
     } catch (error) {
@@ -194,14 +201,23 @@ export class PayrollPeriodsService {
     await this.payslipPdf.enqueue(
       itemIds.map((itemId) => ({ itemId, notify: true })),
     );
+    this.events.emit(AppEvents.payrollChanged, {
+      periodId: id,
+      reason: 'finalize',
+    });
     return detail;
   }
 
   /** FINAL -> PAID. Setelah ini periode tidak bisa dibuka atau diubah lagi. */
   async markPaid(id: string) {
-    return this.transition(id, PayrollPeriodStatus.PAID, () =>
+    const detail = await this.transition(id, PayrollPeriodStatus.PAID, () =>
       Promise.resolve({ data: { paidAt: this.clock.now() }, audit: {} }),
     );
+    this.events.emit(AppEvents.payrollChanged, {
+      periodId: id,
+      reason: 'mark_paid',
+    });
+    return detail;
   }
 
   /**
@@ -228,6 +244,10 @@ export class PayrollPeriodsService {
       },
     );
     await this.payslipPdf.deleteFiles(staleFiles);
+    this.events.emit(AppEvents.payrollChanged, {
+      periodId: id,
+      reason: 'reopen',
+    });
     return detail;
   }
 
