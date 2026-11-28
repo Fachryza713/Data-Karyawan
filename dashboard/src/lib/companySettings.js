@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useState } from 'react';
-import { supabase } from './supabase';
+import { useQuery } from '@tanstack/react-query';
+import { queryKeys } from '../api/queryKeys';
+import { getContact, updateContact } from '../api/settings';
 
 /*
- * Pengaturan perusahaan (tabel company_settings). Dibaca semua user login, ditulis HR (RLS).
- * Kontak bantuan: { email, whatsapp: '62…', hours }.
+ * Pengaturan perusahaan lewat backend: GET /settings/hr-contact | /settings/admin-contact
+ * (semua user login), PUT oleh HR. Kontak bantuan: { email, whatsapp: '62…', hours }.
  */
 export const CONTACT_KEYS = { hr: 'hr_contact', admin: 'admin_contact' };
 
@@ -52,24 +53,29 @@ export const whatsappHref = (number) => `https://wa.me/${number}`;
 export const isContactComplete = (c) =>
   !!c && CONTACT_EMAIL_RE.test(c.email ?? '') && WHATSAPP_RE.test(c.whatsapp ?? '') && !!c.hours?.trim();
 
-/** Satu baris company_settings. value = null jika key belum ada. */
+/** Key lama -> jenis kontak di API. */
+const CONTACT_KIND = { [CONTACT_KEYS.hr]: 'hr', [CONTACT_KEYS.admin]: 'admin' };
+
+/** Satu kontak bantuan. value = null jika belum diatur (API 404). */
 export function useCompanySetting(key) {
-  const [state, setState] = useState({ loading: true, error: null, value: null, updatedAt: null });
-  const load = useCallback(async () => {
-    setState((s) => ({ ...s, loading: true, error: null }));
-    const { data, error } = await supabase
-      .from('company_settings')
-      .select('value, updated_at')
-      .eq('key', key)
-      .maybeSingle();
-    setState({ loading: false, error, value: data?.value ?? null, updatedAt: data?.updated_at ?? null });
-  }, [key]);
-  useEffect(() => { load(); }, [load]);
-  return { ...state, reload: load };
+  const query = useQuery({ queryKey: queryKeys.contact(key), queryFn: () => getContact(CONTACT_KIND[key]) });
+  const notSet = query.error?.status === 404;
+  const contact = query.data;
+  return {
+    loading: query.isPending,
+    error: notSet ? null : (query.error ?? null),
+    value: contact ? { email: contact.email, whatsapp: contact.whatsapp, hours: contact.hours } : null,
+    updatedAt: contact?.updatedAt ?? null,
+    reload: query.refetch,
+  };
 }
 
-/** Simpan (insert atau update) satu key. Hanya berhasil untuk HR. Mengembalikan error Supabase atau null. */
+/** Simpan satu kontak (hanya HR). Mengembalikan ApiError atau null. */
 export async function saveCompanySetting(key, value) {
-  const { error } = await supabase.from('company_settings').upsert({ key, value }, { onConflict: 'key' });
-  return error ?? null;
+  try {
+    await updateContact(CONTACT_KIND[key], value);
+    return null;
+  } catch (error) {
+    return error;
+  }
 }

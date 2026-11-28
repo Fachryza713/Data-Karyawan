@@ -6,7 +6,8 @@ import {
 import { FieldError } from '../LoginPage';
 import { supabase } from '../../lib/supabase';
 import { useAuth } from '../../context/AuthContext';
-import { REQUEST_STATUS, KIND_LABEL, rpcMessage, attachmentUrl, dateTimeJakarta } from '../../lib/leave';
+import { REQUEST_STATUS, KIND_LABEL, dateTimeJakarta } from '../../lib/leave';
+import { rpcMessage, attachmentUrl } from '../../lib/hrRequests';
 import { formatDate } from '../../lib/hr';
 
 const PENDING_PREVIEW = 5;

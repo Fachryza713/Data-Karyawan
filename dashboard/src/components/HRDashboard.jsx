@@ -15,7 +15,7 @@ import Sidebar from './Sidebar';
 import TopHeader from './TopHeader';
 import { Card, Button, cx } from './ui';
 import { useAuth, profileSubtitle } from '../context/AuthContext';
-import { usePendingRequestCount } from '../lib/leave';
+import { usePendingRequestCount } from '../lib/hrRequests';
 
 const hrMenu = [
   { id: 'beranda', label: 'Beranda', icon: Home },

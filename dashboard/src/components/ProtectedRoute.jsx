@@ -40,7 +40,7 @@ function NoAccess() {
 }
 
 /**
- * Halaman yang butuh login dengan role tertentu.
+ * Halaman yang butuh login dengan role tertentu ('HR' | 'EMPLOYEE', sama dengan backend).
  * Tanpa sesi: ke /login. Role lain: ke portal miliknya sendiri.
  */
 export default function ProtectedRoute({ role, children }) {

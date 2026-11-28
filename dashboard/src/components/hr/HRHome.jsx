@@ -4,7 +4,7 @@ import { PageHeader, Card, CardHeader, Button, Badge, Eyebrow, Skeleton, useToas
 import { formatDate, formatRupiah } from '../../lib/hr';
 import { RUN_STATUS, periodMonth, periodLabel, currentPeriod } from '../../lib/payroll';
 import { formatScore, gradeOf } from '../../lib/kpi';
-import { rpcMessage } from '../../lib/leave';
+import { rpcMessage } from '../../lib/hrRequests';
 import { longDateJakarta } from '../../lib/useTodayAttendance';
 import { useHrDashboard, buildTasks, dueText, downloadMonthlyReport } from '../../lib/hrDashboard';
 

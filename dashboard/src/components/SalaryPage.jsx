@@ -1,15 +1,15 @@
 import React, { useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useSearchParams } from 'react-router-dom';
-import { Eye, EyeOff, Printer, CalendarClock, Loader2, FileX } from 'lucide-react';
+import { Eye, EyeOff, Printer, CalendarClock, Loader2, FileX, Download } from 'lucide-react';
 import { useMyBenefits, BenefitModal, BenefitList } from './BenefitsCard';
 import { PageHeader, Card, CardHeader, Badge, Button, Eyebrow, cx } from './ui';
 import { useAuth } from '../context/AuthContext';
-import { formatRupiah } from '../lib/hr';
-import { periodLabel } from '../lib/payroll';
+import { errorMessage } from '../api/client';
+import { formatRupiah, periodLabel } from '../lib/format';
 import { dateTimeJakarta } from '../lib/leave';
 import {
-  SLIP_STATUS, isPublished, dateJakarta, accountText, useMyPayslipPeriods, useMyPayslip,
+  SLIP_STATUS, isPublished, dateJakarta, accountText, useMyPayslipPeriods, useMyPayslip, usePayslipPdf,
 } from '../lib/payslip';
 
 const HIDDEN = 'Rp ••••••••';
@@ -127,6 +127,42 @@ function PrintableSlip({ slip, profile }) {
   );
 }
 
+/**
+ * Unduh PDF slip (dibuat worker di server). 202 = PDF masih dibuat: tampilkan
+ * "Slip sedang dibuat" dan biarkan user mencoba lagi.
+ */
+function PdfDownload({ periodId }) {
+  const pdf = usePayslipPdf();
+  const [note, setNote] = useState(null);
+
+  const download = async () => {
+    setNote(null);
+    try {
+      const res = await pdf.mutateAsync(periodId);
+      if (res?.status === 'READY') {
+        // Link presigned berumur pendek; tab baru, atau tab ini jika pop-up diblokir.
+        const tab = window.open(res.url, '_blank');
+        if (tab) tab.opener = null;
+        else window.location.assign(res.url);
+      } else {
+        setNote({ tone: 'text-muted', text: 'Slip sedang dibuat. Coba unduh lagi dalam beberapa saat.' });
+      }
+    } catch (error) {
+      setNote({ tone: 'text-danger', text: errorMessage(error, 'PDF slip gagal dibuka. Coba lagi.') });
+    }
+  };
+
+  return (
+    <>
+      {note && <p role="status" className={cx('mr-auto text-[13px]', note.tone)}>{note.text}</p>}
+      <Button variant="secondary" onClick={download} disabled={pdf.isPending} aria-busy={pdf.isPending || undefined}>
+        {pdf.isPending ? <Loader2 size={16} className="animate-spin" aria-hidden="true" /> : <Download size={16} aria-hidden="true" />}
+        Unduh PDF
+      </Button>
+    </>
+  );
+}
+
 function SlipDetail({ slip, show }) {
   const { earnings, deductions, totalDeduction } = slipLines(slip);
   const st = SLIP_STATUS[slip.run.status];
@@ -173,7 +209,8 @@ function SlipDetail({ slip, show }) {
           <span className="num text-sm font-semibold">{show(slip.net)}</span>
         </div>
 
-        <div className="mt-6 flex justify-end">
+        <div className="mt-6 flex flex-wrap items-center justify-end gap-2">
+          <PdfDownload periodId={slip.id} />
           <Button variant="secondary" onClick={() => window.print()}>
             <Printer size={16} aria-hidden="true" /> Cetak slip
           </Button>

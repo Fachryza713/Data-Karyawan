@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { MapPin, Plus, Briefcase } from 'lucide-react';
 import {
   PageHeader, Card, CardHeader, Badge, Button, Pagination, useToast, inputCls, cx,
@@ -8,10 +8,9 @@ import LeaveRequestModal from './LeaveRequestModal';
 import MyRequestsCard from './MyRequestsCard';
 import { useLeaveTypes, useLeaveBalance, useMyRequests } from '../lib/leave';
 import {
-  useTodayAttendance, timeJakarta, longDateJakarta, clockInBadge, attendanceBadge, hhmm,
+  useTodayAttendance, useMonthHistory, timeJakarta, longDateJakarta, clockInBadge, attendanceBadge, hhmm,
 } from '../lib/useTodayAttendance';
 import { isoJakarta, addDays, weekdayName, isWeekendIso, MODE_LABEL } from '../lib/attendance';
-import { supabase } from '../lib/supabase';
 import { useAuth } from '../context/AuthContext';
 
 const PER_PAGE = 8;
@@ -33,28 +32,6 @@ function monthOptions(count = 12) {
 function lastDayOfMonth(month) {
   const [y, m] = month.split('-').map(Number);
   return new Date(Date.UTC(y, m, 0)).toISOString().slice(0, 10);
-}
-
-/** Riwayat satu bulan: baris attendances + hari libur, untuk karyawan login. */
-function useMonthHistory(month) {
-  const { profile } = useAuth();
-  const [state, setState] = useState({ loading: true, error: null, rows: [], holidays: [] });
-
-  const load = useCallback(async () => {
-    setState((s) => ({ ...s, loading: true, error: null }));
-    const first = `${month}-01`;
-    const last = lastDayOfMonth(month);
-    const [att, hol] = await Promise.all([
-      supabase.from('attendances')
-        .select('id, date, clock_in_at, clock_out_at, status, late_minutes, mode')
-        .eq('employee_id', profile.id).gte('date', first).lte('date', last),
-      supabase.from('holidays').select('date, name').gte('date', first).lte('date', last),
-    ]);
-    setState({ loading: false, error: att.error || hol.error, rows: att.data ?? [], holidays: hol.data ?? [] });
-  }, [month, profile.id]);
-
-  useEffect(() => { load(); }, [load]);
-  return { ...state, reload: load };
 }
 
 /** Badge status untuk satu hari di riwayat. */

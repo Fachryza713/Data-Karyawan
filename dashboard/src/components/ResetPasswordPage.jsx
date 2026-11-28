@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { ArrowLeft, MailCheck } from 'lucide-react';
 import { dict as loginDict, AuthLayout, FieldError, FormNotice, Spinner, EMAIL_RE } from './LoginPage';
 import { Button, Field, inputCls, cx } from './ui';
-import { supabase } from '../lib/supabase';
+import { useRequestPasswordReset } from '../api/auth';
 
 const dict = {
   id: {
@@ -15,7 +15,7 @@ const dict = {
     backToLogin: 'Kembali ke halaman masuk',
     sentTitle: 'Periksa email Anda',
     sentBody: (email) =>
-      `Jika ${email} terdaftar, link untuk membuat kata sandi baru sudah dikirim. Link berlaku 1 jam. Periksa juga folder spam.`,
+      `Jika ${email} terdaftar, link untuk membuat kata sandi baru sudah dikirim. Link berlaku 30 menit. Periksa juga folder spam.`,
     sendAgain: 'Kirim ulang',
     errSend: 'Link gagal dikirim. Coba lagi beberapa saat lagi.',
   },
@@ -28,7 +28,7 @@ const dict = {
     backToLogin: 'Back to sign in',
     sentTitle: 'Check your email',
     sentBody: (email) =>
-      `If ${email} is registered, a link to create a new password has been sent. The link is valid for 1 hour. Check your spam folder too.`,
+      `If ${email} is registered, a link to create a new password has been sent. The link is valid for 30 minutes. Check your spam folder too.`,
     sendAgain: 'Send again',
     errSend: 'Could not send the link. Please try again shortly.',
   },
@@ -40,8 +40,9 @@ export default function ResetPasswordPage({ isDark, toggleTheme }) {
   const [email, setEmail] = useState('');
   const [error, setError] = useState(null);
   const [serverError, setServerError] = useState(null);
-  const [submitting, setSubmitting] = useState(false);
   const [sentTo, setSentTo] = useState(null);
+  const forgot = useRequestPasswordReset();
+  const submitting = forgot.isPending;
   const t = dict[lang];
 
   const handleSubmit = async (e) => {
@@ -53,15 +54,12 @@ export default function ResetPasswordPage({ isDark, toggleTheme }) {
     setServerError(null);
     if (fieldErr) return;
 
-    setSubmitting(true);
-    const { error: err } = await supabase.auth.resetPasswordForEmail(trimmed, {
-      redirectTo: `${window.location.origin}/update-password`,
-    });
-    setSubmitting(false);
-
-    // Email tidak terdaftar tidak menghasilkan error di Supabase, jadi respons sukses tidak membocorkan apa pun.
-    if (err) {
-      setServerError(err.status === 429 ? t.authErrors.rate_limit : t.errSend);
+    // Backend selalu 200 dengan pesan yang sama, terdaftar atau tidak; link
+    // (/update-password?token=...) dikirim lewat email.
+    try {
+      await forgot.mutateAsync(trimmed);
+    } catch (err) {
+      setServerError(err.status === 429 ? t.authErrors.rate_limit : err.status === 400 ? err.message : t.errSend);
       return;
     }
     setSentTo(trimmed);

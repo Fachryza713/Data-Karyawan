@@ -1,5 +1,3 @@
-import { supabase } from './supabase';
-
 const TZ = 'Asia/Jakarta';
 
 export const MODE_LABEL = { office: 'Kantor', wfh: 'WFH', dinas: 'Dinas luar' };
@@ -41,15 +39,50 @@ export const weekdayName = (iso) =>
 
 export const isWeekendIso = (iso) => [0, 6].includes(new Date(`${iso}T00:00:00Z`).getUTCDay());
 
-/** Panggil RPC set-returning dan ambil semua baris (PostgREST membatasi 1000 per respons). */
-export async function rpcAll(fn, args, pageSize = 1000) {
-  const rows = [];
-  for (let from = 0; ; from += pageSize) {
-    const { data, error } = await supabase.rpc(fn, args).range(from, from + pageSize - 1);
-    if (error) return { data: null, error };
-    rows.push(...data);
-    if (data.length < pageSize) return { data: rows, error: null };
+/**
+ * Hari kerja (Senin–Jumat dan bukan libur) dari start sampai end, inklusif.
+ * Aturan sama dengan HolidayService di backend; hanya untuk pratinjau, angka
+ * final tetap dihitung server. holidays = Set tanggal YYYY-MM-DD.
+ */
+export function countWorkingDays(start, end, holidays) {
+  if (!start || !end || end < start) return 0;
+  let n = 0;
+  for (let d = start; d <= end; d = addDays(d, 1)) {
+    if (!isWeekendIso(d) && !holidays.has(d)) n += 1;
   }
+  return n;
+}
+
+/** Status presensi dari API -> nilai lama yang dipakai komponen. */
+const STATUS_FROM_API = {
+  ON_TIME: 'tepat_waktu',
+  LATE: 'terlambat',
+  EARLY_LEAVE: 'pulang_cepat',
+  LEAVE: 'cuti',
+  SICK: 'sakit',
+  PERMIT: 'izin',
+  ABSENT: 'alpa',
+};
+const MODE_FROM_API = { OFFICE: 'office', WFH: 'wfh', BUSINESS_TRIP: 'dinas' };
+export const modeFromApi = (mode) => (mode ? MODE_FROM_API[mode] ?? null : null);
+
+/**
+ * Presensi dari API (AttendanceResponseDto, atau ringkasan di /dashboard/me)
+ * -> baris bentuk lama: clock_in_at, status 'tepat_waktu', mode 'office', dst.
+ */
+export function toAttendanceRow(dto) {
+  if (!dto) return null;
+  return {
+    id: dto.id ?? null,
+    date: dto.date ?? null,
+    clock_in_at: dto.clockIn?.at ?? dto.clockInAt ?? null,
+    clock_out_at: dto.clockOut?.at ?? dto.clockOutAt ?? null,
+    clock_in_distance_m: dto.clockIn?.distanceM ?? null,
+    clock_out_distance_m: dto.clockOut?.distanceM ?? null,
+    status: STATUS_FROM_API[dto.status] ?? dto.status,
+    late_minutes: dto.lateMinutes ?? 0,
+    mode: modeFromApi(dto.mode),
+  };
 }
 
 const csvCell = (v) => {

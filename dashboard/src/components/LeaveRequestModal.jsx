@@ -1,30 +1,10 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { Loader2, Paperclip, X, CalendarDays, Briefcase } from 'lucide-react';
 import { Modal, Field, Segmented, Button, cx, inputCls } from './ui';
 import { FieldError } from './LoginPage';
-import { supabase } from '../lib/supabase';
-import { useAuth } from '../context/AuthContext';
+import { errorMessage } from '../api/client';
 import { isoJakarta, addDays } from '../lib/attendance';
-import { MAX_ATTACHMENT_BYTES, ATTACHMENT_TYPES, rpcMessage } from '../lib/leave';
-
-/** Hitung hari kerja di server (libur dari tabel holidays). */
-function useWorkingDays(start, end) {
-  const [state, setState] = useState({ loading: false, days: null });
-  useEffect(() => {
-    if (!start || !end || end < start) {
-      setState({ loading: false, days: null });
-      return undefined;
-    }
-    let cancelled = false;
-    setState((s) => ({ ...s, loading: true }));
-    const t = setTimeout(async () => {
-      const { data, error } = await supabase.rpc('working_days', { p_start: start, p_end: end });
-      if (!cancelled) setState({ loading: false, days: error ? null : data });
-    }, 250);
-    return () => { cancelled = true; clearTimeout(t); };
-  }, [start, end]);
-  return state;
-}
+import { MAX_ATTACHMENT_BYTES, ATTACHMENT_TYPES, useSubmitLeaveRequest, useWorkingDays } from '../lib/leave';
 
 const TABS = [
   { id: 'leave', label: 'Cuti / izin', icon: CalendarDays },
@@ -38,11 +18,10 @@ const REMOTE_KINDS = [
 
 /**
  * Form pengajuan: tab "Cuti / izin" (cuti/sakit/izin khusus) dan tab "WFH / dinas luar".
- * `types` dari leave_types, `balance` dari useLeaveBalance(). `initialTab` = 'leave' | 'remote'.
+ * `types` dari useLeaveTypes(), `balance` dari useLeaveBalance(). `initialTab` = 'leave' | 'remote'.
  * onSubmitted() setelah tersimpan.
  */
 export default function LeaveRequestModal({ types, balance, initialTab = 'leave', onClose, onSubmitted }) {
-  const { profile } = useAuth();
   const [tab, setTab] = useState(initialTab);
   const [code, setCode] = useState('tahunan');
   const [remoteKind, setRemoteKind] = useState('wfh');
@@ -52,7 +31,8 @@ export default function LeaveRequestModal({ types, balance, initialTab = 'leave'
   const [reason, setReason] = useState('');
   const [file, setFile] = useState(null);
   const [errors, setErrors] = useState({});
-  const [busy, setBusy] = useState(false);
+  const submitRequest = useSubmitLeaveRequest();
+  const busy = submitRequest.isPending;
   const fileRef = useRef(null);
 
   const isRemote = tab === 'remote';
@@ -106,33 +86,23 @@ export default function LeaveRequestModal({ types, balance, initialTab = 'leave'
     setErrors(e);
     if (Object.values(e).some(Boolean)) return;
 
-    setBusy(true);
-    let path = null;
-    if (file && showAttachment) {
-      path = `${profile.id}/${crypto.randomUUID()}.${ATTACHMENT_TYPES[file.type]}`;
-      const { error: upErr } = await supabase.storage.from('attachments')
-        .upload(path, file, { contentType: file.type, upsert: false });
-      if (upErr) {
-        setBusy(false);
-        setErrors({ file: 'Lampiran gagal diunggah. Coba lagi.' });
-        return;
-      }
-    }
-
-    const { error } = isRemote
-      ? await supabase.rpc('submit_remote', {
-        p_kind: remoteKind,
-        p_start: start,
-        p_end: end || start,
-        p_reason: reason.trim(),
-        p_destination: isDinas ? destination.trim() : null,
-      })
-      : await supabase.rpc('submit_leave', {
-        p_type: code, p_start: start, p_end: end || start, p_reason: reason.trim(), p_attachment_path: path,
+    try {
+      await submitRequest.mutateAsync({
+        kind: isRemote ? remoteKind : 'leave',
+        leaveTypeId: isRemote ? undefined : type?.id,
+        startDate: start,
+        endDate: end || start,
+        reason: reason.trim(),
+        destination: isDinas ? destination.trim() : undefined,
+        // Lampiran diunggah langsung ke storage (presigned URL), lalu key-nya dikirim.
+        file: file && showAttachment ? file : undefined,
       });
-    setBusy(false);
-    if (error) {
-      setErrors({ form: rpcMessage(error, 'Pengajuan gagal dikirim. Coba lagi.') });
+    } catch (error) {
+      if (error.stage === 'upload') {
+        setErrors({ file: errorMessage(error, 'Lampiran gagal diunggah. Coba lagi.') });
+      } else {
+        setErrors({ form: errorMessage(error, 'Pengajuan gagal dikirim. Coba lagi.') });
+      }
       return;
     }
     onSubmitted();

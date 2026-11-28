@@ -1,23 +1,25 @@
 import React, { useState } from 'react';
 import { Loader2, Paperclip, XCircle } from 'lucide-react';
 import { Card, CardHeader, Badge, Button, Modal, cx } from './ui';
-import { supabase } from '../lib/supabase';
-import { REQUEST_STATUS, KIND_LABEL, rpcMessage, attachmentUrl, dateTimeJakarta } from '../lib/leave';
-import { formatDate } from '../lib/hr';
+import { errorMessage } from '../api/client';
+import { REQUEST_STATUS, KIND_LABEL, dateTimeJakarta, useCancelLeaveRequest, openLeaveAttachment } from '../lib/leave';
+import { formatDate } from '../lib/format';
 
 const rangeText = (r) => (r.start_date === r.end_date ? formatDate(r.start_date) : `${formatDate(r.start_date)} – ${formatDate(r.end_date)}`);
 
 function CancelModal({ request, onClose, onCancelled }) {
-  const [busy, setBusy] = useState(false);
+  const cancel = useCancelLeaveRequest();
+  const busy = cancel.isPending;
   const [error, setError] = useState(null);
 
   const confirm = async () => {
-    setBusy(true);
-    const { error: err } = await supabase.rpc('cancel_request', { p_id: request.id });
-    setBusy(false);
-    if (err) return setError(rpcMessage(err, 'Pembatalan gagal. Coba lagi.'));
+    try {
+      await cancel.mutateAsync(request.id);
+    } catch (err) {
+      setError(errorMessage(err, 'Pembatalan gagal. Coba lagi.'));
+      return;
+    }
     onCancelled();
-    return undefined;
   };
 
   return (
@@ -49,10 +51,7 @@ export default function MyRequestsCard({ requests, onChanged, className }) {
   const [cancelling, setCancelling] = useState(null);
   const { rows, loading, error, reload } = requests;
 
-  const openAttachment = async (path) => {
-    const url = await attachmentUrl(path);
-    if (url) window.open(url, '_blank', 'noopener');
-  };
+  const openAttachment = (id) => openLeaveAttachment(id);
 
   return (
     <Card className={className}>
@@ -91,9 +90,9 @@ export default function MyRequestsCard({ requests, onChanged, className }) {
                       Catatan HR: {r.review_note}
                     </p>
                   )}
-                  {r.attachment_path && (
+                  {r.has_attachment && (
                     <button
-                      type="button" onClick={() => openAttachment(r.attachment_path)}
+                      type="button" onClick={() => openAttachment(r.id)}
                       className="mt-1 inline-flex items-center gap-1 text-xs font-medium text-accent-text hover:underline"
                     >
                       <Paperclip size={12} aria-hidden="true" /> Lihat lampiran

@@ -1,17 +1,10 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { ChevronRight, HeartPulse, Briefcase, ShieldPlus } from 'lucide-react';
 import { Card, CardHeader, Badge, Button, Modal, Skeleton, cx } from './ui';
-import { supabase } from '../lib/supabase';
-import { useAuth } from '../context/AuthContext';
+import { sortBenefits } from '../lib/benefits';
 
-/* BPJS Kesehatan & Ketenagakerjaan selalu di atas, asuransi swasta menyusul. */
-const PROVIDER_ORDER = ['BPJS Kesehatan', 'BPJS Ketenagakerjaan'];
-const rank = (p) => {
-  const i = PROVIDER_ORDER.indexOf(p);
-  return i === -1 ? PROVIDER_ORDER.length : i;
-};
-const sortBenefits = (rows) => rows.slice()
-  .sort((a, b) => rank(a.provider) - rank(b.provider) || a.provider.localeCompare(b.provider, 'id'));
+// Hook data tetap diekspor dari sini supaya import lama (SalaryPage) tidak berubah.
+export { useMyBenefits } from '../lib/benefits';
 
 const iconFor = (provider) => {
   if (provider === 'BPJS Kesehatan') return HeartPulse;
@@ -31,21 +24,6 @@ const STATUS = {
   aktif: { label: 'Aktif', tone: 'success' },
   nonaktif: { label: 'Nonaktif', tone: 'neutral' },
 };
-
-/** Manfaat & asuransi milik karyawan login (RLS: hanya baris sendiri). */
-export function useMyBenefits() {
-  const { profile } = useAuth();
-  const [state, setState] = useState({ loading: true, error: null, rows: [] });
-  const load = useCallback(async () => {
-    setState((s) => ({ ...s, loading: true, error: null }));
-    const { data, error } = await supabase.from('benefits')
-      .select('id, provider, program, card_no, class, dependents, status')
-      .eq('employee_id', profile.id);
-    setState({ loading: false, error, rows: sortBenefits(data ?? []) });
-  }, [profile.id]);
-  useEffect(() => { load(); }, [load]);
-  return { ...state, reload: load, activeCount: state.rows.filter((b) => b.status === 'aktif').length };
-}
 
 export function BenefitModal({ benefit: b, onClose }) {
   const st = STATUS[b.status] ?? STATUS.nonaktif;
@@ -120,7 +98,7 @@ export function BenefitList({ benefits, onSelect, compact = false }) {
 }
 
 /**
- * Kartu beranda: ringkasan manfaat dari my_dashboard() (`benefits` = daftar, `activeCount` = jumlah aktif).
+ * Kartu beranda: ringkasan manfaat dari useMyDashboard() (`benefits` = daftar, `activeCount` = jumlah aktif).
  */
 export default function BenefitsCard({ benefits, activeCount = 0, loading, setActiveMenu, className }) {
   const [selected, setSelected] = useState(null);
