@@ -391,6 +391,19 @@ describe('HrDashboardService: cache Redis 60 detik', () => {
     expect(client.employee.count).toHaveBeenCalledTimes(2);
   });
 
+  it('cache rusak: dihitung ulang dan ditimpa, tidak 500', async () => {
+    const { service, client, store } = setup();
+    store.set('hris:dashboard:hr:v0', '{bukan json');
+
+    await expect(service.get()).resolves.toMatchObject({
+      employees: { active: 29 },
+    });
+    expect(client.employee.count).toHaveBeenCalledTimes(1);
+    expect(
+      () => JSON.parse(store.get('hris:dashboard:hr:v0') ?? '') as unknown,
+    ).not.toThrow();
+  });
+
   it('Redis mati: tetap dihitung langsung', async () => {
     const { service, redis } = setup();
     redis.get.mockRejectedValue(new Error('down'));

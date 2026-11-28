@@ -1,5 +1,9 @@
 import { jest } from '@jest/globals';
-import { NotFoundException, UnauthorizedException } from '@nestjs/common';
+import {
+  NotFoundException,
+  ServiceUnavailableException,
+  UnauthorizedException,
+} from '@nestjs/common';
 import { EventEmitterModule } from '@nestjs/event-emitter';
 import { Test } from '@nestjs/testing';
 import type { Redis } from 'ioredis';
@@ -406,6 +410,21 @@ describe('NotificationStreamService', () => {
       { type: 'ready', data: { unreadCount: 3 } },
       { id: 'n-9', type: 'notification', data: { id: 'n-9', title: 'Halo' } },
     ]);
+    await stream.onModuleDestroy();
+  });
+
+  it('subscribe gagal: 503, koneksi duplikat ditutup, percobaan berikutnya koneksi baru', async () => {
+    const { stream, redis, subscriber } = setupStream();
+    subscriber.subscribe.mockRejectedValueOnce(new Error('NOPERM'));
+
+    await expect(stream.stream(EMPLOYEE_USER)).rejects.toThrow(
+      ServiceUnavailableException,
+    );
+    expect(subscriber.disconnect).toHaveBeenCalledTimes(1);
+
+    await expect(stream.stream(EMPLOYEE_USER)).resolves.toBeDefined();
+    expect(redis.duplicate).toHaveBeenCalledTimes(2);
+    expect(subscriber.disconnect).toHaveBeenCalledTimes(1);
     await stream.onModuleDestroy();
   });
 

@@ -51,7 +51,12 @@ export class HrDashboardService {
     if (key) {
       const cached = await this.redis.get(key).catch(() => null);
       if (cached) {
-        return JSON.parse(cached) as DashboardHrResponseDto;
+        try {
+          return JSON.parse(cached) as DashboardHrResponseDto;
+        } catch (error) {
+          // Isi cache rusak: hitung ulang, lalu ditimpa di bawah.
+          this.warn('membaca cache', error);
+        }
       }
     }
     const data = await this.compute();

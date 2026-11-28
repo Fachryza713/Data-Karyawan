@@ -168,7 +168,13 @@ export class NotificationStreamService implements OnModuleDestroy {
     subscriber.on('error', (error: Error) => {
       this.logger.warn(`Subscriber notifikasi: ${error.message}`);
     });
-    await subscriber.subscribe(NOTIFICATION_CHANNEL);
+    try {
+      await subscriber.subscribe(NOTIFICATION_CHANNEL);
+    } catch (error) {
+      // Tutup koneksi duplikat agar percobaan berikutnya tidak menumpuk koneksi.
+      subscriber.disconnect();
+      throw error;
+    }
     return subscriber;
   }
 }
