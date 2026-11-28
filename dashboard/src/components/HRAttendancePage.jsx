@@ -9,8 +9,9 @@ import {
 import RequestsReviewCard from './hr/RequestsReviewCard';
 import { supabase } from '../lib/supabase';
 import {
-  LOG_STATUS, STATUS_LABEL, MODE_LABEL, isoJakarta, addDays, rpcAll, downloadCsv, mapsUrl, formatDistance,
+  LOG_STATUS, STATUS_LABEL, MODE_LABEL, isoJakarta, addDays, downloadCsv, mapsUrl, formatDistance,
 } from '../lib/attendance';
+import { rpcAll } from '../lib/supabaseRpc';
 import { timeJakarta } from '../lib/useTodayAttendance';
 import { formatDate } from '../lib/hr';
 

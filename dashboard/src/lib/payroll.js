@@ -19,14 +19,7 @@ export const EMPLOYER_PARTS = [
 
 export const PERIOD_RE = /^\d{4}-(0[1-9]|1[0-2])$/;
 
-const periodFmt = new Intl.DateTimeFormat('id-ID', { month: 'long', year: 'numeric', timeZone: 'UTC' });
-const monthFmt = new Intl.DateTimeFormat('id-ID', { month: 'long', timeZone: 'UTC' });
-const toDate = (period) => new Date(`${period}-01T00:00:00Z`);
-
-/** "2026-11" -> "November 2026". */
-export const periodLabel = (period) => (period ? periodFmt.format(toDate(period)) : '—');
-/** "2026-11" -> "November". */
-export const periodMonth = (period) => (period ? monthFmt.format(toDate(period)) : '');
+export { periodLabel, periodMonth } from './format';
 
 /** Periode bulan ini (WIB), "YYYY-MM". */
 export const currentPeriod = () => isoJakarta().slice(0, 7);

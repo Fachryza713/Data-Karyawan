@@ -42,6 +42,16 @@ export class ApiError extends Error {
 
 export const isApiError = (value) => value instanceof ApiError;
 
+/**
+ * Pesan yang aman ditampilkan: pesan server untuk 4xx (sudah Bahasa
+ * Indonesia), pesan jaringan, atau `fallback` untuk 5xx dan error lain.
+ */
+export function errorMessage(error, fallback = 'Gagal memproses. Coba lagi.') {
+  if (!isApiError(error)) return fallback;
+  if (error.isNetworkError || (error.status >= 400 && error.status < 500)) return error.message;
+  return fallback;
+}
+
 export function setAccessToken(token) {
   accessToken = token || null;
 }

@@ -3,10 +3,11 @@ import { Link } from 'react-router-dom';
 import { Upload, Lock, Loader2 } from 'lucide-react';
 import { PageHeader, Card, CardHeader, Button, Field, Segmented, Avatar, Badge, useToast, inputCls, cx } from './ui';
 import { FieldError } from './LoginPage';
-import { supabase } from '../lib/supabase';
 import { useAuth } from '../context/AuthContext';
 import { ROLES } from '../api/auth';
-import { GENDER_OPTIONS, formatDate } from '../lib/hr';
+import { errorMessage } from '../api/client';
+import { GENDER_OPTIONS, formatDate } from '../lib/format';
+import { useRemoveMyPhoto, useUpdateMyProfile, useUploadMyPhoto } from '../lib/profile';
 
 const MAX_PHOTO_BYTES = 2 * 1024 * 1024;
 const PHOTO_TYPES = { 'image/jpeg': 'jpg', 'image/png': 'png' };
@@ -22,17 +23,6 @@ const toForm = (p) => ({
   gender: p.gender ?? '',
   birth_date: p.birth_date ?? '',
 });
-
-/* Simpan field pribadi lewat RPC (satu-satunya jalan karyawan mengubah profiles). */
-function saveMyProfile(values, photoUrl) {
-  return supabase.rpc('update_my_profile', {
-    p_full_name: values.full_name.trim(),
-    p_phone: values.phone.trim() || null,
-    p_gender: values.gender || null,
-    p_birth_date: values.birth_date || null,
-    p_photo_url: photoUrl || null,
-  });
-}
 
 const Locked = () => (
   <Badge className="gap-1"><Lock size={11} aria-hidden="true" /> Diatur HR</Badge>
@@ -56,7 +46,10 @@ function ReadOnlyField({ id, label, value, editHref }) {
 }
 
 export default function ProfilePage() {
-  const { profile, refreshProfile } = useAuth();
+  const { profile } = useAuth();
+  const updateProfile = useUpdateMyProfile();
+  const uploadPhoto = useUploadMyPhoto();
+  const removePhoto = useRemoveMyPhoto();
   const fileRef = useRef(null);
   const [values, setValues] = useState(() => toForm(profile));
   const [errors, setErrors] = useState({});
@@ -103,22 +96,15 @@ export default function ProfilePage() {
       return;
     }
     setSaving(true);
-    const { error } = await saveMyProfile(values, profile.photo_url);
-    if (error) {
-      setSaving(false);
-      toast(error.code === '22023' ? error.message : 'Perubahan gagal disimpan. Coba lagi.', 'error');
+    try {
+      await updateProfile.mutateAsync(values);
+    } catch (error) {
+      toast(errorMessage(error, 'Perubahan gagal disimpan. Coba lagi.'), 'error');
       return;
+    } finally {
+      setSaving(false);
     }
-    await refreshProfile().catch(() => {});
-    setSaving(false);
     toast('Perubahan profil disimpan.');
-  };
-
-  // Foto disimpan bersama data pribadi yang sudah tersimpan (bukan isian form yang belum disimpan).
-  const savePhoto = async (photoUrl) => {
-    const { error } = await saveMyProfile(toForm(profile), photoUrl);
-    if (error) throw error;
-    await refreshProfile().catch(() => {});
   };
 
   const handleFileChange = async (e) => {
@@ -137,22 +123,11 @@ export default function ProfilePage() {
 
     setPhotoBusy(true);
     try {
-      const path = `${profile.id}/avatar.${ext}`;
-      const { error: upErr } = await supabase.storage
-        .from('avatars')
-        .upload(path, file, { upsert: true, contentType: file.type, cacheControl: '3600' });
-      if (upErr) throw upErr;
-
-      // Hapus file dengan ekstensi lain supaya hanya ada satu avatar per user.
-      const other = ext === 'jpg' ? 'png' : 'jpg';
-      await supabase.storage.from('avatars').remove([`${profile.id}/avatar.${other}`]);
-
-      const { data } = supabase.storage.from('avatars').getPublicUrl(path);
-      await savePhoto(`${data.publicUrl}?v=${Date.now()}`); // ?v= memaksa browser memuat foto baru
+      // Presigned upload langsung ke storage; server mengecek isi file (JPG/PNG, maks 2 MB).
+      await uploadPhoto.mutateAsync(file);
       toast('Foto profil diperbarui.');
     } catch (err) {
-      const tooBig = err?.statusCode === '413' || /size/i.test(err?.message ?? '');
-      toast(tooBig ? 'Ukuran file melebihi 2 MB.' : 'Foto gagal diunggah. Coba lagi.', 'error');
+      toast(errorMessage(err, 'Foto gagal diunggah. Coba lagi.'), 'error');
     } finally {
       setPhotoBusy(false);
     }
@@ -161,11 +136,10 @@ export default function ProfilePage() {
   const handleRemovePhoto = async () => {
     setPhotoBusy(true);
     try {
-      await supabase.storage.from('avatars').remove([`${profile.id}/avatar.jpg`, `${profile.id}/avatar.png`]);
-      await savePhoto(null);
+      await removePhoto.mutateAsync();
       toast('Foto profil dihapus.');
-    } catch {
-      toast('Foto gagal dihapus. Coba lagi.', 'error');
+    } catch (err) {
+      toast(errorMessage(err, 'Foto gagal dihapus. Coba lagi.'), 'error');
     } finally {
       setPhotoBusy(false);
     }

@@ -24,7 +24,9 @@ export function RemoteTodayNote({ remote, className }) {
     <p className={cx('flex items-start gap-1.5 rounded-lg bg-success-soft px-3 py-2 text-[13px] text-success', className)}>
       <Icon size={14} className="mt-0.5 shrink-0" aria-hidden="true" />
       <span className="min-w-0 break-words">
-        <span className="font-medium">{dinas ? `Dinas luar ke ${remote.destination}` : 'Hari ini: WFH disetujui'}</span>
+        <span className="font-medium">
+          {dinas ? (remote.destination ? `Dinas luar ke ${remote.destination}` : 'Hari ini: dinas luar disetujui') : 'Hari ini: WFH disetujui'}
+        </span>
         {' '}· Absen boleh di luar radius kantor.
       </span>
     </p>

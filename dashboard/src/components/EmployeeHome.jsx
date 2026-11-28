@@ -9,7 +9,7 @@ import BenefitsCard from './BenefitsCard';
 import { useAuth } from '../context/AuthContext';
 import { useMyDashboard } from '../lib/dashboard';
 
-/* Beranda karyawan: semua kartu diisi dari satu panggilan my_dashboard(). */
+/* Beranda karyawan: kartu diisi useMyDashboard() (GET /dashboard/me + query pelengkap yang di-cache bersama). */
 export default function EmployeeHome({ setActiveMenu }) {
   const { profile } = useAuth();
   const dash = useMyDashboard();
@@ -44,13 +44,13 @@ export default function EmployeeHome({ setActiveMenu }) {
         <SalaryCard
           payslip={d?.payslip ?? null}
           processing={d?.payslip_processing ?? null}
-          loading={loading}
+          loading={loading || dash.parts.payslip}
           setActiveMenu={setActiveMenu}
         />
         <BenefitsCard
           benefits={d?.benefits ?? []}
           activeCount={d?.benefits_active ?? 0}
-          loading={loading}
+          loading={loading || dash.parts.benefits}
           setActiveMenu={setActiveMenu}
           className="lg:col-span-2"
         />

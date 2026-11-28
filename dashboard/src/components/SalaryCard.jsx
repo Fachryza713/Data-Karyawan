@@ -1,12 +1,11 @@
 import React from 'react';
 import { Card, Badge, Button, Eyebrow, Skeleton } from './ui';
-import { formatRupiah } from '../lib/hr';
-import { periodLabel } from '../lib/payroll';
+import { formatRupiah, periodLabel } from '../lib/format';
 import { SLIP_STATUS, dateJakarta, accountText } from '../lib/payslip';
 
 /**
  * Kartu beranda: take home pay slip terakhir yang sudah terbit + tanggal rilis.
- * `payslip` = my_dashboard().payslip (slip final/paid terbaru) atau null;
+ * `payslip` = useMyDashboard().data.payslip (slip final/paid terbaru) atau null;
  * `processing` = periode lebih baru yang masih diproses HR ("YYYY-MM") atau null.
  */
 export default function SalaryCard({ payslip, processing, loading, setActiveMenu }) {

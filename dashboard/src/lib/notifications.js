@@ -1,5 +1,7 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { supabase } from './supabase';
+import { useCallback, useMemo } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { getMyNotifications, markAllNotificationsRead, markNotificationRead } from '../api/notifications';
+import { queryKeys } from '../api/queryKeys';
 
 export const PANEL_LIMIT = 20;
 
@@ -16,83 +18,86 @@ export function timeAgo(ts, now = Date.now()) {
   return dateFmt.format(new Date(ts));
 }
 
+/** Interval muat ulang panel (tanpa realtime; SSE /notifications/me/stream menyusul). */
+const POLL_MS = 60_000;
+
+const TYPE_FROM_API = {
+  LEAVE_REQUEST_SUBMITTED: 'request_new',
+  LEAVE_REQUEST_REVIEWED: 'request_reviewed',
+  PAYSLIP_READY: 'payslip_published',
+};
+const toRow = (n) => ({
+  id: n.id,
+  type: TYPE_FROM_API[n.type] ?? n.type,
+  title: n.title,
+  body: n.body,
+  link: n.link,
+  read_at: n.readAt,
+  created_at: n.createdAt,
+});
+
+/** Tandai baris dibaca di cache (optimistis) dan kurangi jumlah belum dibaca. */
+function markInCache(page, isTarget) {
+  if (!page) return page;
+  const now = new Date().toISOString();
+  let changed = 0;
+  const data = page.data.map((n) => {
+    if (n.readAt || !isTarget(n)) return n;
+    changed += 1;
+    return { ...n, readAt: now };
+  });
+  return { ...page, data, unreadCount: Math.max(0, page.unreadCount - changed) };
+}
+
 /**
- * Notifikasi milik user login: 20 terbaru + jumlah belum dibaca, diperbarui lewat Supabase Realtime
- * (INSERT/UPDATE pada baris user_id = userId; RLS memastikan hanya baris sendiri yang terkirim).
+ * Notifikasi milik user login (GET /notifications/me): 20 terbaru + jumlah belum dibaca.
+ * Dimuat ulang tiap menit dan saat tab kembali aktif. `userId` kosong = tidak memuat.
  */
 export function useNotifications(userId) {
-  const [state, setState] = useState({ loading: true, error: null, rows: [], unread: 0 });
-  const reloadTimer = useRef(null);
+  const queryClient = useQueryClient();
+  const query = useQuery({
+    queryKey: queryKeys.notifications,
+    queryFn: () => getMyNotifications({ limit: PANEL_LIMIT }),
+    enabled: !!userId,
+    refetchInterval: POLL_MS,
+    refetchOnWindowFocus: true,
+  });
+  const rows = useMemo(() => (query.data?.data ?? []).map(toRow), [query.data]);
 
-  const load = useCallback(async () => {
-    if (!userId) return;
-    const [list, count] = await Promise.all([
-      supabase.from('notifications')
-        .select('id, type, title, body, link, read_at, created_at')
-        .eq('user_id', userId)
-        .order('created_at', { ascending: false })
-        .limit(PANEL_LIMIT),
-      supabase.from('notifications')
-        .select('id', { count: 'exact', head: true })
-        .eq('user_id', userId)
-        .is('read_at', null),
-    ]);
-    const error = list.error || count.error;
-    setState((s) => ({
-      loading: false,
-      error,
-      rows: error ? s.rows : list.data ?? [],
-      unread: error ? s.unread : count.count ?? 0,
-    }));
-  }, [userId]);
+  const update = useCallback(
+    async (isTarget, request) => {
+      queryClient.setQueryData(queryKeys.notifications, (page) => markInCache(page, isTarget));
+      try {
+        await request();
+        return null;
+      } catch (error) {
+        queryClient.invalidateQueries({ queryKey: queryKeys.notifications });
+        return error;
+      }
+    },
+    [queryClient],
+  );
 
-  useEffect(() => {
-    if (!userId) return undefined;
-    load();
-    // Muat ulang sekali untuk rentetan perubahan (mis. "tandai semua dibaca" memicu banyak UPDATE).
-    const schedule = () => {
-      clearTimeout(reloadTimer.current);
-      reloadTimer.current = setTimeout(load, 250);
-    };
-    // Topik unik per pemasangan: efek ganda StrictMode tidak boleh memakai ulang channel yang sedang dilepas.
-    const channel = supabase
-      .channel(`notifications:${userId}:${crypto.randomUUID()}`)
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'notifications', filter: `user_id=eq.${userId}` }, schedule)
-      .subscribe((status) => { if (status === 'SUBSCRIBED') schedule(); });
-    return () => {
-      clearTimeout(reloadTimer.current);
-      supabase.removeChannel(channel);
-    };
-  }, [userId, load]);
-
-  /** Tandai satu notifikasi dibaca (optimistis; Realtime/muat ulang menyelaraskan). */
-  const markRead = useCallback(async (id) => {
-    let changed = false;
-    setState((s) => {
-      const rows = s.rows.map((n) => {
-        if (n.id !== id || n.read_at) return n;
-        changed = true;
-        return { ...n, read_at: new Date().toISOString() };
-      });
-      return changed ? { ...s, rows, unread: Math.max(0, s.unread - 1) } : s;
-    });
-    const { error } = await supabase.from('notifications')
-      .update({ read_at: new Date().toISOString() })
-      .eq('id', id).is('read_at', null);
-    if (error) load();
-    return error;
-  }, [load]);
+  /** Tandai satu notifikasi dibaca (optimistis; gagal = muat ulang). */
+  const markRead = useCallback(
+    (id) =>
+      update(
+        (n) => n.id === id,
+        () => markNotificationRead(id),
+      ),
+    [update],
+  );
 
   /** Tandai semua notifikasi milik user dibaca. */
-  const markAllRead = useCallback(async () => {
-    const now = new Date().toISOString();
-    setState((s) => ({ ...s, unread: 0, rows: s.rows.map((n) => (n.read_at ? n : { ...n, read_at: now })) }));
-    const { error } = await supabase.from('notifications')
-      .update({ read_at: now })
-      .eq('user_id', userId).is('read_at', null);
-    if (error) load();
-    return error;
-  }, [userId, load]);
+  const markAllRead = useCallback(() => update(() => true, markAllNotificationsRead), [update]);
 
-  return { ...state, reload: load, markRead, markAllRead };
+  return {
+    loading: !!userId && query.isPending,
+    error: query.error ?? null,
+    rows,
+    unread: query.data?.unreadCount ?? 0,
+    reload: query.refetch,
+    markRead,
+    markAllRead,
+  };
 }

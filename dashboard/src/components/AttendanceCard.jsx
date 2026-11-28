@@ -1,40 +1,29 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect } from 'react';
 import { MapPin } from 'lucide-react';
 import { Card, Badge, Eyebrow, Skeleton, useToast, cx } from './ui';
 import ClockActions, { todayStatusText, RemoteTodayNote } from './ClockActions';
 import { useTodayAttendance, timeJakarta, attendanceBadge, clockInBadge, hhmm } from '../lib/useTodayAttendance';
-import { periodLabel } from '../lib/payroll';
+import { periodLabel } from '../lib/format';
 
 /**
  * Kartu beranda: jam WIB, status & aksi absen hari ini, rekap presensi bulan berjalan.
- * `dash` = hasil useMyDashboard(); presensi hari ini diambil dari my_dashboard() (tanpa query terpisah).
+ * `dash` = hasil useMyDashboard() (rekap bulan); presensi hari ini dari useTodayAttendance()
+ * (query dibagi dengan halaman Kehadiran, diinvalidasi otomatis setelah absen).
  */
 export default function AttendanceCard({ dash, setActiveMenu, className }) {
   const [now, setNow] = useState(new Date());
   const [toast, toastNode] = useToast();
   const d = dash.data;
-  const loading = dash.loading && !d;
-  const preset = useMemo(() => ({
-    loading,
-    error: dash.error,
-    office: d?.office ?? null,
-    shift: d?.shift ?? null,
-    today: d?.attendance ?? null,
-    remote: d?.remote ?? null,
-    reload: dash.reload,
-  }), [loading, dash.error, d, dash.reload]);
-  const att = useTodayAttendance(preset);
+  const att = useTodayAttendance();
+  const { loading } = att;
 
   useEffect(() => {
     const id = setInterval(() => setNow(new Date()), 1000);
     return () => clearInterval(id);
   }, []);
 
-  // Setelah absen tercatat, muat ulang beranda agar rekap bulan ikut diperbarui.
-  const onClocked = (msg) => {
-    toast(msg);
-    dash.reload();
-  };
+  // Rekap bulan ikut diperbarui lewat invalidasi query di useTodayAttendance.
+  const onClocked = (msg) => toast(msg);
 
   const time = now.toLocaleTimeString('id-ID', { timeZone: 'Asia/Jakarta', hour: '2-digit', minute: '2-digit', hour12: false });
   const { today, office, shift } = att;

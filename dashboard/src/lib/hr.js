@@ -4,21 +4,12 @@ import { supabase } from './supabase';
 export const NIP_RE = /^BRT-\d{4}-\d{4}$/;
 export const PAGE_SIZE = 25;
 
-export const GENDER_OPTIONS = [
-  { value: 'laki_laki', label: 'Laki-laki' },
-  { value: 'perempuan', label: 'Perempuan' },
-];
+export { GENDER_OPTIONS, formatRupiah, formatDate } from './format';
 export const EMPLOYMENT_OPTIONS = [
   { value: 'tetap', label: 'Tetap' },
   { value: 'kontrak', label: 'Kontrak' },
 ];
 export const labelOf = (options, value) => options.find((o) => o.value === value)?.label ?? '—';
-
-const rupiah = new Intl.NumberFormat('id-ID', { style: 'currency', currency: 'IDR', maximumFractionDigits: 0 });
-export const formatRupiah = (n) => (n == null || n === '' ? '—' : rupiah.format(Number(n)));
-
-const dateFmt = new Intl.DateTimeFormat('id-ID', { day: 'numeric', month: 'long', year: 'numeric' });
-export const formatDate = (d) => (d ? dateFmt.format(new Date(`${String(d).slice(0, 10)}T00:00:00`)) : '—');
 
 /** Tanggal hari ini (YYYY-MM-DD) di zona Asia/Jakarta. */
 export const todayWIB = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Jakarta' }).format(new Date());

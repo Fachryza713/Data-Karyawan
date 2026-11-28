@@ -1,5 +1,6 @@
 import { useMutation } from '@tanstack/react-query';
 import { api, clearAccessToken, hasAccessToken, refreshAccessToken, setAccessToken } from './client';
+import { genderFromApi } from './employees';
 
 /** Query TanStack yang menyimpan sesi aktif ({ user, profile, error } atau null). */
 export const SESSION_QUERY_KEY = ['auth', 'session'];
@@ -25,7 +26,7 @@ export function toProfile(me, employee) {
     full_name: employee?.fullName ?? me.email,
     nip: employee?.nip ?? null,
     phone: employee?.phone ?? null,
-    gender: employee?.gender ?? null,
+    gender: genderFromApi(employee?.gender),
     birth_date: employee?.birthDate ?? null,
     join_date: employee?.joinDate ?? null,
     employment_status: employee?.employmentStatus ?? null,

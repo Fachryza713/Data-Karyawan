@@ -14,12 +14,12 @@ const TYPE_ICON = {
 
 /**
  * Lonceng notifikasi: badge jumlah belum dibaca + panel 20 notifikasi terbaru.
- * Klik item = tandai dibaca lalu buka link-nya. Data diperbarui lewat Supabase Realtime.
+ * Klik item = tandai dibaca lalu buka link-nya. Data dari GET /notifications/me (dimuat ulang berkala).
  */
 export default function NotificationBell() {
   const { profile } = useAuth();
   const navigate = useNavigate();
-  const notif = useNotifications(profile?.id);
+  const notif = useNotifications(profile?.userId);
   const [open, setOpen] = useState(false);
   const wrapRef = useRef(null);
   const panelId = useId();
