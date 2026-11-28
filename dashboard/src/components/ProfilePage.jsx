@@ -5,6 +5,7 @@ import { PageHeader, Card, CardHeader, Button, Field, Segmented, Avatar, Badge, 
 import { FieldError } from './LoginPage';
 import { supabase } from '../lib/supabase';
 import { useAuth } from '../context/AuthContext';
+import { ROLES } from '../api/auth';
 import { GENDER_OPTIONS, formatDate } from '../lib/hr';
 
 const MAX_PHOTO_BYTES = 2 * 1024 * 1024;
@@ -62,7 +63,7 @@ export default function ProfilePage() {
   const [saving, setSaving] = useState(false);
   const [photoBusy, setPhotoBusy] = useState(false);
   const [toast, toastNode] = useToast();
-  const isHr = profile.role === 'hr';
+  const isHr = profile.role === ROLES.HR;
   const orgEditHref = isHr ? `/hr/karyawan/${profile.id}` : null;
 
   // Sinkron saat profil di context berubah (setelah simpan / ganti foto), kecuali form sedang diedit.

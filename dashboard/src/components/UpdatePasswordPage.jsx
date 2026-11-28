@@ -1,13 +1,14 @@
 import React, { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { LinkIcon } from 'lucide-react';
 import { dict as loginDict, AuthLayout, PasswordInput, FieldError, FormNotice, Spinner } from './LoginPage';
 import { Button, Field } from './ui';
-import { FullPageLoader } from './ProtectedRoute';
-import { supabase } from '../lib/supabase';
+import { useResetPassword } from '../api/auth';
 import { useAuth } from '../context/AuthContext';
 
 const MIN_LENGTH = 8;
+/** Token opaque dari link email backend (base64url, 43 karakter). */
+const TOKEN_RE = /^[A-Za-z0-9_-]{43}$/;
 
 const dict = {
   id: {
@@ -21,8 +22,6 @@ const dict = {
     saving: 'Menyimpan…',
     errLength: `Kata sandi minimal ${MIN_LENGTH} karakter.`,
     errMatch: 'Kata sandi tidak sama.',
-    errSame: 'Kata sandi baru harus berbeda dari kata sandi lama.',
-    errWeak: 'Kata sandi terlalu lemah. Gunakan kombinasi huruf, angka, dan simbol.',
     errSave: 'Kata sandi gagal disimpan. Coba lagi.',
     success: 'Kata sandi berhasil diperbarui. Silakan masuk dengan kata sandi baru.',
     invalidTitle: 'Link tidak valid',
@@ -40,8 +39,6 @@ const dict = {
     saving: 'Saving…',
     errLength: `Password must be at least ${MIN_LENGTH} characters.`,
     errMatch: 'Passwords do not match.',
-    errSame: 'New password must differ from the old one.',
-    errWeak: 'Password is too weak. Combine letters, numbers, and symbols.',
     errSave: 'Could not save the password. Please try again.',
     success: 'Password updated. Please sign in with your new password.',
     invalidTitle: 'Invalid link',
@@ -51,22 +48,24 @@ const dict = {
 };
 
 export default function UpdatePasswordPage({ isDark, toggleTheme }) {
-  const { session, initializing, signOut, clearRecovery } = useAuth();
+  const { session, signOut } = useAuth();
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+  const token = searchParams.get('token') ?? '';
   const [lang, setLang] = useState('id');
   const [pw, setPw] = useState('');
   const [confirm, setConfirm] = useState('');
   const [errors, setErrors] = useState({});
   const [serverError, setServerError] = useState(null);
-  const [submitting, setSubmitting] = useState(false);
+  const [tokenRejected, setTokenRejected] = useState(false);
+  const reset = useResetPassword();
+  const submitting = reset.isPending;
   const t = dict[lang];
-
-  if (initializing) return <FullPageLoader />;
 
   const layoutProps = { t, lang, setLang, isDark, toggleTheme };
 
-  // Halaman ini hanya bisa dipakai lewat sesi dari link reset di email.
-  if (!session) {
+  // Halaman ini hanya bisa dipakai lewat link reset/undangan di email (?token=...).
+  if (!TOKEN_RE.test(token) || tokenRejected) {
     return (
       <AuthLayout {...layoutProps}>
         <LinkIcon size={28} strokeWidth={1.6} className="text-danger" aria-hidden="true" />
@@ -87,17 +86,19 @@ export default function UpdatePasswordPage({ isDark, toggleTheme }) {
     setServerError(null);
     if (Object.keys(next).length) return;
 
-    setSubmitting(true);
-    const { error } = await supabase.auth.updateUser({ password: pw });
-    if (error) {
-      setSubmitting(false);
-      setServerError(
-        error.code === 'same_password' ? t.errSame : error.code === 'weak_password' ? t.errWeak : t.errSave,
-      );
+    try {
+      await reset.mutateAsync({ token, newPassword: pw });
+    } catch (err) {
+      // 400 karena token (kedaluwarsa/sudah dipakai): tampilkan layar link tidak valid.
+      if (err.status === 400 && /token|link/i.test(err.message)) {
+        setTokenRejected(true);
+        return;
+      }
+      setServerError(err.status === 400 ? err.message : t.errSave);
       return;
     }
-    clearRecovery();
-    await signOut();
+    // Server mencabut semua sesi user; bersihkan juga sesi lokal jika ada.
+    if (session) await signOut();
     navigate('/login', { replace: true, state: { notice: t.success } });
   };
 
