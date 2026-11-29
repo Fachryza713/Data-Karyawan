@@ -1,19 +1,99 @@
-import { useCallback, useEffect, useState } from 'react';
-import { supabase } from './supabase';
+import { useCallback, useMemo } from 'react';
+import { useQuery } from '@tanstack/react-query';
+import { exportAttendanceRecap, rebuildAttendanceRecap } from '../api/attendance';
+import { isApiError } from '../api/client';
+import { getHrDashboard } from '../api/dashboard';
+import { saveResponseAsFile } from '../api/download';
+import { queryKeys } from '../api/queryKeys';
 import { formatDate, formatRupiah } from './hr';
-import { downloadCsv, formatDistance, MODE_LABEL } from './attendance';
-import { periodLabel, RUN_STATUS } from './payroll';
+import { formatDistance, isoJakarta, MODE_LABEL } from './attendance';
+import { useAttendanceLog } from './hrAttendance';
+import { usePendingRequests } from './hrRequests';
+import { periodLabel } from './payroll';
 
-/** Semua angka beranda HR dalam satu panggilan (RPC hr_dashboard, khusus HR). */
+const KPI_STATUS = { DRAFT: 'draft', ACTIVE: 'aktif', CLOSED: 'selesai' };
+
+/** "2026-11" -> "2026-11-30". */
+const periodEnd = (period) => {
+  const [y, m] = period.split('-').map(Number);
+  return new Date(Date.UTC(y, m, 0)).toISOString().slice(0, 10);
+};
+
+/** AttendanceSummaryResponseDto -> kategori kehadiran beranda. */
+const fromDashboardSummary = (a) => {
+  const c = a.byStatus;
+  return {
+    total: a.total,
+    tepat_waktu: c.ON_TIME + c.EARLY_LEAVE,
+    terlambat: c.LATE,
+    luar_radius: 0,
+    cuti_sakit: c.LEAVE + c.SICK + c.PERMIT,
+    alpa: c.ABSENT,
+    belum_absen: c.NOT_YET,
+  };
+};
+
+/**
+ * Angka beranda HR dalam bentuk lama. Inti dari GET /dashboard/hr; dilengkapi data yang
+ * belum ada di sana dan dibagi cache dengan halaman lain: rincian kehadiran hari ini
+ * (termasuk WFH/dinas di luar radius) dari log presensi, dan pengajuan terdekat dari antrean.
+ */
 export function useHrDashboard() {
-  const [state, setState] = useState({ loading: true, error: null, data: null });
-  const load = useCallback(async () => {
-    setState((s) => ({ ...s, loading: true, error: null }));
-    const { data, error } = await supabase.rpc('hr_dashboard');
-    setState((s) => ({ loading: false, error, data: error ? s.data : data }));
-  }, []);
-  useEffect(() => { load(); }, [load]);
-  return { ...state, reload: load };
+  const today = isoJakarta();
+  const query = useQuery({ queryKey: queryKeys.hrDashboard, queryFn: getHrDashboard });
+  const log = useAttendanceLog(today);
+  const pending = usePendingRequests();
+
+  const data = useMemo(() => {
+    const d = query.data;
+    if (!d) return null;
+    const nearest = pending.rows[0] ?? null;
+    const outside = log.rows
+      .filter((r) => r.log_status === 'luar_radius')
+      .map((r) => ({ name: r.full_name, distance_m: r.clock_in_distance_m, office: r.office_name ?? 'kantor', mode: r.mode }));
+    return {
+      today: d.today,
+      is_workday: d.isWorkday,
+      employees: { active: d.employees.active, divisions: d.employees.departments, positions: d.employees.positions },
+      // Log gagal dimuat: pakai ringkasan dashboard (tanpa pemisahan WFH/dinas).
+      attendance: log.summary ?? (log.error ? fromDashboardSummary(d.attendanceToday) : null),
+      pending_requests: {
+        count: pending.loading && pending.rows.length === 0 ? d.pendingRequests.total : pending.rows.length,
+        leave: d.pendingRequests.leave,
+        remote: d.pendingRequests.wfh + d.pendingRequests.businessTrip,
+        nearest_start: nearest?.start_date ?? null,
+        nearest_name: nearest?.employee.full_name ?? null,
+      },
+      payroll: {
+        period: d.payroll.period,
+        period_end: periodEnd(d.payroll.period),
+        // Jumlah karyawan yang ikut dihitung belum ada di API; dipakai jumlah karyawan aktif.
+        eligible: d.employees.active,
+        failed_payslips: d.payroll.failedPayslips,
+        run: d.payroll.status
+          ? { status: d.payroll.status.toLowerCase(), total_net: d.payroll.totalNet, employee_count: d.payroll.itemCount }
+          : null,
+      },
+      kpi: d.kpi
+        ? {
+            name: d.kpi.name,
+            status: KPI_STATUS[d.kpi.status] ?? d.kpi.status,
+            deadline: d.kpi.deadline,
+            total: d.kpi.total,
+            done: d.kpi.finalized,
+            draft: null,
+            average: d.kpi.averageScore,
+          }
+        : null,
+      outside_radius: outside,
+    };
+  }, [query.data, log.rows, log.summary, log.error, pending.rows, pending.loading]);
+
+  const { refetch } = query;
+  const { reload: reloadLog } = log;
+  const reload = useCallback(() => Promise.all([refetch(), reloadLog()]), [refetch, reloadLog]);
+
+  return { loading: query.isFetching, error: query.error ?? null, data, reload };
 }
 
 /** Selisih hari kalender a - b untuk tanggal "YYYY-MM-DD". */
@@ -29,7 +109,7 @@ export function dueText(due, today) {
 }
 
 /**
- * Daftar "Perlu tindakan" dari hasil hr_dashboard(), urut tenggat terdekat.
+ * Daftar "Perlu tindakan" dari useHrDashboard(), urut tenggat terdekat.
  * Item dengan jumlah 0 tidak dimasukkan. `to` = sub-path di bawah /hr.
  */
 export function buildTasks(d) {
@@ -40,13 +120,14 @@ export function buildTasks(d) {
   const pr = d.pending_requests;
   if (pr?.count > 0) {
     const kinds = [pr.leave && `${pr.leave} cuti/izin`, pr.remote && `${pr.remote} WFH/dinas`].filter(Boolean).join(' · ');
+    const nearest = pr.nearest_start ? ` · mulai terdekat ${formatDate(pr.nearest_start)} (${pr.nearest_name})` : '';
     tasks.push({
       key: 'requests',
       label: 'Pengajuan menunggu persetujuan',
-      detail: `${kinds} · mulai terdekat ${formatDate(pr.nearest_start)} (${pr.nearest_name})`,
+      detail: `${kinds}${nearest}`,
       count: pr.count,
-      due: pr.nearest_start,
-      tone: pr.nearest_start <= today ? 'danger' : 'warning',
+      due: pr.nearest_start ?? today,
+      tone: (pr.nearest_start ?? today) <= today ? 'danger' : 'warning',
       to: 'kehadiran',
     });
   }
@@ -57,9 +138,10 @@ export function buildTasks(d) {
     tasks.push({
       key: 'radius',
       label: 'Presensi di luar radius kantor hari ini',
-      detail: `${first.name} · ${formatDistance(first.distance_m)} dari ${first.office}`
-        + `${first.mode && first.mode !== 'office' ? ` (${MODE_LABEL[first.mode]})` : ''}`
-        + `${out.length > 1 ? ` · +${out.length - 1} lainnya` : ''}`,
+      detail:
+        `${first.name} · ${formatDistance(first.distance_m)} dari ${first.office}` +
+        `${first.mode && first.mode !== 'office' ? ` (${MODE_LABEL[first.mode]})` : ''}` +
+        `${out.length > 1 ? ` · +${out.length - 1} lainnya` : ''}`,
       count: out.length,
       due: today,
       tone: 'danger',
@@ -81,16 +163,27 @@ export function buildTasks(d) {
     });
   }
 
-  const run = d.payroll?.run;
-  if (run?.status === 'draft') {
+  const pay = d.payroll;
+  if (pay?.run?.status === 'draft') {
     tasks.push({
       key: 'payroll',
-      label: `Payroll ${periodLabel(d.payroll.period)} masih draft`,
-      detail: `${run.employee_count} slip · ${formatRupiah(run.total_net)} · finalisasi sebelum ${formatDate(d.payroll.period_end)}`,
+      label: `Payroll ${periodLabel(pay.period)} masih draft`,
+      detail: `${pay.run.employee_count} slip · ${formatRupiah(pay.run.total_net)} · finalisasi sebelum ${formatDate(pay.period_end)}`,
       count: null,
-      due: d.payroll.period_end,
+      due: pay.period_end,
       tone: 'accent',
-      to: `penggajian/${d.payroll.period}`,
+      to: `penggajian/${pay.period}`,
+    });
+  }
+  if (pay?.failed_payslips > 0) {
+    tasks.push({
+      key: 'payslip-pdf',
+      label: 'Slip PDF gagal dibuat',
+      detail: `Payroll ${periodLabel(pay.period)} · buat ulang dari halaman payroll`,
+      count: pay.failed_payslips,
+      due: today,
+      tone: 'danger',
+      to: `penggajian/${pay.period}`,
     });
   }
 
@@ -98,30 +191,21 @@ export function buildTasks(d) {
 }
 
 /**
- * Unduh CSV rekap bulan berjalan (RPC hr_monthly_report): kehadiran per karyawan + payroll,
- * diakhiri baris total. Mengembalikan error Supabase atau null.
+ * Unduh rekap absensi satu bulan (CSV dari server). Rekap dihitung ulang dulu supaya
+ * bulan berjalan ikut terisi; jika sedang dihitung proses lain (409) ekspor tetap jalan.
+ * Mengembalikan ApiError atau null.
  */
 export async function downloadMonthlyReport(period) {
-  const { data, error } = await supabase.rpc('hr_monthly_report', { p_period: period });
-  if (error) return error;
-  const rows = data ?? [];
-  const sum = (k) => rows.reduce((n, r) => n + Number(r[k] ?? 0), 0);
-  const runStatus = rows.find((r) => r.payroll_status)?.payroll_status;
-  const header = ['NIP', 'Nama', 'Divisi', 'Jabatan', 'Hadir', 'Terlambat', 'Cuti', 'Sakit/izin', 'Alpa',
-    'Status payroll', 'Gaji bruto', 'Gaji neto'];
-  const body = rows.map((r) => [
-    r.nip ?? '', r.full_name, r.division_name ?? '', r.position_name ?? '',
-    r.hadir, r.terlambat, r.cuti, r.sakit_izin, r.alpa,
-    r.payroll_status ? RUN_STATUS[r.payroll_status]?.label ?? r.payroll_status : 'Belum ada',
-    r.gross ?? '', r.net ?? '',
-  ]);
-  const slips = rows.filter((r) => r.net != null).length;
-  const total = [
-    '', `Total (${rows.length} karyawan, ${slips} slip)`, '', '',
-    sum('hadir'), sum('terlambat'), sum('cuti'), sum('sakit_izin'), sum('alpa'),
-    runStatus ? RUN_STATUS[runStatus]?.label ?? runStatus : 'Belum ada payroll',
-    sum('gross'), sum('net'),
-  ];
-  downloadCsv(`laporan-bulanan-${period}.csv`, header, [...body, total]);
-  return null;
+  try {
+    try {
+      await rebuildAttendanceRecap(period);
+    } catch (error) {
+      if (!isApiError(error) || error.status !== 409) throw error;
+    }
+    const res = await exportAttendanceRecap(period);
+    await saveResponseAsFile(res, `rekap_absensi_${period}.csv`);
+    return null;
+  } catch (error) {
+    return error;
+  }
 }

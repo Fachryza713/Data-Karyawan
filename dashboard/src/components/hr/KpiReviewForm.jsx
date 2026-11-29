@@ -3,12 +3,11 @@ import { useLocation, useNavigate, useParams } from 'react-router-dom';
 import { ArrowLeft, Loader2, Save, AlertCircle, CheckCircle2, Lock, BadgeCheck } from 'lucide-react';
 import { PageHeader, Card, Badge, Button, Modal, Field, Avatar, Eyebrow, useToast, inputCls, cx } from '../ui';
 import { FieldError } from '../LoginPage';
-import { supabase } from '../../lib/supabase';
 import { formatDate } from '../../lib/hr';
 import { dateTimeJakarta } from '../../lib/leave';
 import {
   REVIEW_STATUS, GRADE_TONE, GRADE_SCALE, reviewStatusKey, parseScore, scoreSummary, contribution,
-  formatScore, formatPoints, gradeOf, kpiError, useKpiReview,
+  formatScore, formatPoints, gradeOf, kpiError, useKpiReview, useKpiReviewActions,
 } from '../../lib/kpi';
 
 const MAX_NOTE = 1000;
@@ -129,6 +128,7 @@ export default function KpiReviewForm() {
   const navigate = useNavigate();
   const location = useLocation();
   const data = useKpiReview(reviewId);
+  const reviewActions = useKpiReviewActions(reviewId);
   const [toast, toastNode] = useToast();
   const [items, setItems] = useState([]);
   const [note, setNote] = useState('');
@@ -181,14 +181,17 @@ export default function KpiReviewForm() {
     if (field === 'score') setErrors((e) => (e[id] || e.form ? { ...e, [id]: null, form: null } : e));
   };
 
-  /** Simpan skor ke database. Mengembalikan pesan error atau null. */
+  /** Simpan skor ke server (semua indikator sekaligus). Mengembalikan pesan error atau null. */
   const persist = async () => {
-    const { error } = await supabase.rpc('save_kpi_scores', {
-      p_review_id: reviewId,
-      p_scores: items.map((i) => ({ id: i.id, score: parseScore(i.score), note: i.note.trim() })),
-      p_note: note.trim(),
-    });
-    return error ? kpiError(error, 'Penilaian gagal disimpan. Coba lagi.') : null;
+    try {
+      await reviewActions.saveScores(
+        items.map((i) => ({ id: i.id, score: parseScore(i.score), note: i.note.trim() })),
+        note.trim(),
+      );
+      return null;
+    } catch (error) {
+      return kpiError(error, 'Penilaian gagal disimpan. Coba lagi.');
+    }
   };
 
   const refill = async () => {
@@ -235,8 +238,10 @@ export default function KpiReviewForm() {
         return;
       }
     }
-    const { data: row, error } = await supabase.rpc('finalize_kpi_review', { p_review_id: reviewId });
-    if (error) {
+    let row;
+    try {
+      row = await reviewActions.finalize();
+    } catch (error) {
       setConfirmError(kpiError(error, 'Finalisasi gagal. Coba lagi.'));
       await refill();
       setBusy(false);

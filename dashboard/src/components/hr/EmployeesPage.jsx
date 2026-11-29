@@ -2,13 +2,12 @@ import React, { useEffect, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { Plus, Search, Layers, RefreshCw, AlertCircle, Loader2 } from 'lucide-react';
 import { PageHeader, Card, Badge, Button, IconButton, Avatar, Pagination, inputCls, cx } from '../ui';
-import { supabase } from '../../lib/supabase';
-import { EMPLOYMENT_OPTIONS, PAGE_SIZE, formatDate, labelOf, sanitizeSearch, useMasterData } from '../../lib/hr';
+import { EMPLOYMENT_OPTIONS, PAGE_SIZE, formatDate, labelOf, useEmployees, useMasterData } from '../../lib/hr';
 
+// API hanya memfilter aktif atau nonaktif (belum ada status "semua").
 const STATUS_FILTERS = [
   { value: 'aktif', label: 'Aktif' },
   { value: 'nonaktif', label: 'Nonaktif' },
-  { value: 'semua', label: 'Semua status' },
 ];
 
 export default function EmployeesPage() {
@@ -16,13 +15,12 @@ export default function EmployeesPage() {
   const [params, setParams] = useSearchParams();
   const q = params.get('q') ?? '';
   const division = params.get('divisi') ?? '';
-  const status = params.get('status') ?? 'aktif';
+  const status = params.get('status') === 'nonaktif' ? 'nonaktif' : 'aktif';
   const page = Math.max(1, Number(params.get('hal')) || 1);
 
   const { divisions } = useMasterData();
   const [search, setSearch] = useState(q);
-  const [result, setResult] = useState({ rows: [], count: 0, loading: true, error: null });
-  const [reloadKey, setReloadKey] = useState(0);
+  const result = useEmployees({ q, division, status, page });
 
   const update = (patch) => {
     const next = new URLSearchParams(params);
@@ -38,28 +36,6 @@ export default function EmployeesPage() {
     return () => clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [search]);
-
-  useEffect(() => {
-    let cancelled = false;
-    setResult((r) => ({ ...r, loading: true, error: null }));
-
-    let query = supabase
-      .from('profiles')
-      .select('id, nip, full_name, email, photo_url, employment_status, join_date, is_active, division:divisions(name), position:positions(name)', { count: 'exact' })
-      .order('full_name')
-      .range((page - 1) * PAGE_SIZE, page * PAGE_SIZE - 1);
-
-    const term = sanitizeSearch(q);
-    if (term) query = query.or(`full_name.ilike.%${term}%,nip.ilike.%${term}%`);
-    if (division) query = query.eq('division_id', division);
-    if (status !== 'semua') query = query.eq('is_active', status === 'aktif');
-
-    query.then(({ data, count, error }) => {
-      if (cancelled) return;
-      setResult({ rows: data ?? [], count: count ?? 0, loading: false, error });
-    });
-    return () => { cancelled = true; };
-  }, [q, division, status, page, reloadKey]);
 
   const totalPages = Math.max(1, Math.ceil(result.count / PAGE_SIZE));
   const from = result.count ? (page - 1) * PAGE_SIZE + 1 : 0;
@@ -106,7 +82,7 @@ export default function EmployeesPage() {
             <select id="emp-status" value={status} onChange={(e) => update({ status: e.target.value === 'aktif' ? '' : e.target.value })} className={cx(inputCls, 'h-9 w-auto pr-8 text-[13px]')}>
               {STATUS_FILTERS.map((s) => <option key={s.value} value={s.value}>{s.label}</option>)}
             </select>
-            <IconButton label="Muat ulang" onClick={() => setReloadKey((k) => k + 1)}>
+            <IconButton label="Muat ulang" onClick={result.reload}>
               <RefreshCw size={15} />
             </IconButton>
           </div>

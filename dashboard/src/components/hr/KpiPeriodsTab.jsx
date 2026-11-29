@@ -5,17 +5,46 @@ import {
 } from 'lucide-react';
 import { Card, Badge, Button, IconButton, Modal, Field, Segmented, inputCls, cx } from '../ui';
 import { FieldError } from '../LoginPage';
-import { supabase } from '../../lib/supabase';
+import { isApiError } from '../../api/client';
 import { formatDate } from '../../lib/hr';
 import { isoJakarta } from '../../lib/attendance';
 import { dateTimeJakarta } from '../../lib/leave';
 import {
-  PERIOD_STATUS, missingTemplates, quarterRange, kpiError, useKpiPeriods,
+  PERIOD_STATUS, missingTemplates, quarterRange, kpiError, useKpiPeriods, useKpiPeriodActions,
 } from '../../lib/kpi';
 
 const rangeText = (p) => `${formatDate(p.start_date)} – ${formatDate(p.end_date)}`;
 
+/**
+ * Pesan gagal aktivasi. 422 dari server membawa details.positions (jabatan tanpa template
+ * valid) yang ditampilkan sebagai daftar tautan ke editor template.
+ */
+function activationError(error, navigate) {
+  const positions = isApiError(error) && error.status === 422 ? error.details?.positions : null;
+  if (!positions?.length) return kpiError(error);
+  return (
+    <>
+      <p>{error.message}</p>
+      <ul className="mt-2 space-y-1">
+        {positions.map((p) => (
+          <li key={p.positionId}>
+            <button
+              type="button"
+              onClick={() => navigate(`/hr/kpi/template/${p.positionId}`)}
+              className="text-left font-medium underline underline-offset-2"
+            >
+              {p.positionName}
+            </button>
+            <span> · {p.departmentName} · {p.activeEmployees} karyawan · {p.problem}</span>
+          </li>
+        ))}
+      </ul>
+    </>
+  );
+}
+
 function CreatePeriodModal({ existing, onClose, onCreated }) {
+  const actions = useKpiPeriodActions();
   const thisYear = Number(isoJakarta().slice(0, 4));
   const years = [thisYear - 1, thisYear, thisYear + 1];
   const [year, setYear] = useState(thisYear);
@@ -43,10 +72,15 @@ function CreatePeriodModal({ existing, onClose, onCreated }) {
     if (deadline < range.start) return setError('Tenggat tidak boleh sebelum awal periode.');
     setBusy(true);
     setError(null);
-    const { data, error: err } = await supabase.rpc('hr_create_kpi_period', { p_year: year, p_quarter: quarter, p_deadline: deadline });
+    let row;
+    try {
+      row = await actions.create(year, quarter, deadline);
+    } catch (err) {
+      setBusy(false);
+      return setError(kpiError(err, 'Periode gagal dibuat. Coba lagi.'));
+    }
     setBusy(false);
-    if (err) return setError(kpiError(err, 'Periode gagal dibuat. Coba lagi.'));
-    onCreated(data);
+    onCreated(row);
     return undefined;
   };
 
@@ -99,6 +133,7 @@ function CreatePeriodModal({ existing, onClose, onCreated }) {
 }
 
 function DeadlineModal({ period, onClose, onSaved }) {
+  const actions = useKpiPeriodActions();
   const [deadline, setDeadline] = useState(period.deadline);
   const [error, setError] = useState(null);
   const [busy, setBusy] = useState(false);
@@ -109,10 +144,15 @@ function DeadlineModal({ period, onClose, onSaved }) {
     if (!deadline || deadline < period.start_date) return setError('Tenggat tidak boleh sebelum awal periode.');
     setBusy(true);
     setError(null);
-    const { data, error: err } = await supabase.rpc('hr_set_kpi_period_deadline', { p_id: period.id, p_deadline: deadline });
+    let row;
+    try {
+      row = await actions.setDeadline(period.id, deadline);
+    } catch (err) {
+      setBusy(false);
+      return setError(kpiError(err, 'Tenggat gagal disimpan.'));
+    }
     setBusy(false);
-    if (err) return setError(kpiError(err, 'Tenggat gagal disimpan.'));
-    onSaved(data);
+    onSaved(row);
     return undefined;
   };
 
@@ -173,7 +213,7 @@ function ConfirmModal({ title, children, confirmLabel, icon: Icon, variant = 'pr
         </>
       }
     >
-      {error && <p role="alert" className="mb-3 rounded-lg bg-danger-soft px-3 py-2 text-[13px] text-danger">{error}</p>}
+      {error && <div role="alert" className="mb-3 rounded-lg bg-danger-soft px-3 py-2 text-[13px] text-danger">{error}</div>}
       <div className="space-y-2 text-sm text-muted">{children}</div>
     </Modal>
   );
@@ -217,22 +257,25 @@ function Readiness({ positions }) {
 }
 
 export default function KpiPeriodsTab({ positions, toast }) {
+  const navigate = useNavigate();
   const periods = useKpiPeriods();
+  const actions = useKpiPeriodActions();
   const [modal, setModal] = useState(null); // { type: 'create' | 'deadline' | 'activate' | 'close', period? }
   const existing = new Set(periods.rows.map((p) => `${p.year}-${p.quarter}`));
   const activePeriod = periods.rows.find((p) => p.status === 'aktif');
   const missing = missingTemplates(positions.rows);
   const close = () => setModal(null);
 
-  const runStatus = async (fn, period, message) => {
-    const { error } = await supabase.rpc(fn, { p_id: period.id });
-    if (error) {
+  /** action = 'activate' | 'close'. Mengembalikan pesan error (teks atau daftar jabatan) atau null. */
+  const runStatus = async (action, period, message) => {
+    try {
+      await actions[action](period.id);
+    } catch (error) {
       positions.reload();
       periods.reload();
-      return kpiError(error);
+      return action === 'activate' ? activationError(error, navigate) : kpiError(error);
     }
     close();
-    periods.reload();
     toast(message);
     return null;
   };
@@ -335,14 +378,14 @@ export default function KpiPeriodsTab({ positions, toast }) {
         <CreatePeriodModal
           existing={existing}
           onClose={close}
-          onCreated={(row) => { close(); periods.reload(); toast(`Periode ${row.name} dibuat sebagai draft.`); }}
+          onCreated={(row) => { close(); toast(`Periode ${row.name} dibuat sebagai draft.`); }}
         />
       )}
       {modal?.type === 'deadline' && (
         <DeadlineModal
           period={modal.period}
           onClose={close}
-          onSaved={(row) => { close(); periods.reload(); toast(`Tenggat ${row.name} diubah ke ${formatDate(row.deadline)}.`); }}
+          onSaved={(row) => { close(); toast(`Tenggat ${row.name} diubah ke ${formatDate(row.deadline)}.`); }}
         />
       )}
       {modal?.type === 'activate' && (
@@ -351,7 +394,7 @@ export default function KpiPeriodsTab({ positions, toast }) {
           confirmLabel="Aktifkan"
           icon={Play}
           onClose={close}
-          onConfirm={() => runStatus('hr_activate_kpi_period', modal.period, `${modal.period.name} aktif. Penilaian bisa mulai diisi.`)}
+          onConfirm={() => runStatus('activate', modal.period, `${modal.period.name} aktif. Penilaian bisa mulai diisi.`)}
         >
           <p>
             Penilaian KPI untuk <span className="num font-medium text-fg">{rangeText(modal.period)}</span> dibuka dengan tenggat{' '}
@@ -368,7 +411,7 @@ export default function KpiPeriodsTab({ positions, toast }) {
           icon={Square}
           variant="danger"
           onClose={close}
-          onConfirm={() => runStatus('hr_close_kpi_period', modal.period, `${modal.period.name} ditutup.`)}
+          onConfirm={() => runStatus('close', modal.period, `${modal.period.name} ditutup.`)}
         >
           <p>Status periode menjadi Selesai dan tidak bisa diaktifkan kembali.</p>
         </ConfirmModal>

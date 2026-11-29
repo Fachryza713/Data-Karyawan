@@ -6,7 +6,7 @@ import { formatDate, todayWIB } from '../../lib/hr';
 import { dateTimeJakarta } from '../../lib/leave';
 import {
   PERIOD_STATUS, REVIEW_STATUS, GRADE_TONE, reviewStatusKey, scoreSummary, formatScore, gradeOf,
-  kpiError, useKpiPeriods, useKpiReviews,
+  kpiError, useKpiPeriods, useKpiReviews, useKpiPeriodProgress,
 } from '../../lib/kpi';
 
 const STATUS_FILTERS = [
@@ -24,14 +24,16 @@ function rowScore(r) {
   return s.complete ? { score: s.score, grade: gradeOf(s.score), preview: true } : null;
 }
 
-function Progress({ period, rows }) {
-  const total = rows.length;
+/** Progres: total, final, rata-rata, dan lewat tenggat dari /kpi-periods/:id/progress; belum/draft dari daftar. */
+function Progress({ period, rows, progress }) {
   const counts = { belum: 0, draft: 0, final: 0 };
   rows.forEach((r) => { counts[reviewStatusKey(r)] += 1; });
-  const finals = rows.filter((r) => r.status === 'final');
-  const avg = finals.length ? Math.round((finals.reduce((n, r) => n + Number(r.final_score), 0) / finals.length) * 10) / 10 : null;
-  const pct = total ? Math.round((counts.final / total) * 100) : 0;
-  const overdue = period.status === 'aktif' && todayWIB() > period.deadline && counts.final < total;
+  const total = progress?.total ?? rows.length;
+  const finalCount = progress?.finalized ?? counts.final;
+  counts.final = finalCount;
+  const avg = progress?.averageScore != null ? Number(progress.averageScore) : null;
+  const pct = progress?.percentFinalized ?? (total ? Math.round((finalCount / total) * 100) : 0);
+  const overdue = period.status === 'aktif' && (progress ? progress.isOverdue : todayWIB() > period.deadline) && finalCount < total;
 
   return (
     <div className="grid gap-6 p-5 sm:grid-cols-3">
@@ -81,6 +83,7 @@ export default function KpiReviewsTab() {
   const period = options.find((p) => p.id === requested)
     ?? options.find((p) => p.status === 'aktif') ?? options[0] ?? null;
   const reviews = useKpiReviews(period?.id ?? null);
+  const progress = useKpiPeriodProgress(period?.id ?? null);
 
   const division = params.get('divisi') ?? '';
   const status = STATUS_FILTERS.some((f) => f.id === params.get('status')) ? params.get('status') : 'semua';
@@ -99,7 +102,7 @@ export default function KpiReviewsTab() {
   const visible = status === 'semua' ? inDivision : inDivision.filter((r) => reviewStatusKey(r) === status);
 
   const open = (id) => navigate(`/hr/kpi/penilaian/${id}`, { state: { from: location.pathname + location.search } });
-  const reload = () => { periods.reload(); reviews.reload(); };
+  const reload = () => { periods.reload(); reviews.reload(); progress.reload(); };
 
   if (periods.loading && periods.rows.length === 0) {
     return (
@@ -163,7 +166,7 @@ export default function KpiReviewsTab() {
             Periode ini sudah selesai. Penilaian hanya bisa dilihat, tidak bisa diubah.
           </p>
         )}
-        {reviews.rows.length > 0 && <Progress period={period} rows={reviews.rows} />}
+        {reviews.rows.length > 0 && <Progress period={period} rows={reviews.rows} progress={progress.progress} />}
       </Card>
 
       <Card className="mt-5">

@@ -14,7 +14,8 @@ const TYPE_ICON = {
 
 /**
  * Lonceng notifikasi: badge jumlah belum dibaca + panel 20 notifikasi terbaru.
- * Klik item = tandai dibaca lalu buka link-nya. Data dari GET /notifications/me (dimuat ulang berkala).
+ * Klik item = tandai dibaca lalu buka link-nya. Daftar dari GET /notifications/me, badge dari
+ * /notifications/me/unread-count, notifikasi baru masuk realtime lewat SSE (lihat useNotifications).
  */
 export default function NotificationBell() {
   const { profile } = useAuth();

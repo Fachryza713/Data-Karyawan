@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   Download, Clock, RefreshCw, MapPin, Search, ExternalLink, Loader2,
@@ -7,16 +7,16 @@ import {
   PageHeader, Card, Badge, Button, IconButton, Modal, Avatar, Eyebrow, Field, Pagination, useToast, inputCls, cx,
 } from './ui';
 import RequestsReviewCard from './hr/RequestsReviewCard';
-import { supabase } from '../lib/supabase';
+import { errorMessage } from '../api/client';
 import {
-  LOG_STATUS, STATUS_LABEL, MODE_LABEL, isoJakarta, addDays, downloadCsv, mapsUrl, formatDistance,
+  LOG_STATUS, STATUS_LABEL, MODE_LABEL, isoJakarta, addDays, mapsUrl, formatDistance,
 } from '../lib/attendance';
-import { rpcAll } from '../lib/supabaseRpc';
 import { timeJakarta } from '../lib/useTodayAttendance';
-import { formatDate } from '../lib/hr';
+import { formatDate, useMasterData } from '../lib/hr';
+import { exportAttendanceLog, useAttendanceLog } from '../lib/hrAttendance';
 
 
-/* ── Log presensi (data dari RPC hr_attendance_log / hr_attendance_summary) ── */
+/* ── Log presensi (GET /attendances + /attendances/summary, satu tanggal) ── */
 const PER_PAGE = 25;
 const MAX_EXPORT_DAYS = 93;
 
@@ -31,11 +31,6 @@ const longDate = (iso) =>
     .format(new Date(`${iso}T00:00:00Z`));
 
 const daysBetween = (a, b) => Math.round((new Date(`${b}T00:00:00Z`) - new Date(`${a}T00:00:00Z`)) / 86400000);
-
-function rpcError(error, fallback) {
-  if (['42501', '22023'].includes(error?.code) && error.message) return error.message;
-  return fallback;
-}
 
 /** Label status untuk satu baris log (dipakai tabel dan CSV). */
 function statusText(row) {
@@ -55,21 +50,6 @@ function LogStatusBadge({ row }) {
       {row.status === 'pulang_cepat' && <Badge tone="warning">Pulang cepat</Badge>}
     </span>
   );
-}
-
-function useAttendanceLog(date) {
-  const [state, setState] = useState({ loading: true, error: null, rows: [], summary: null });
-  const load = useCallback(async () => {
-    setState((s) => ({ ...s, loading: true, error: null }));
-    const [log, sum] = await Promise.all([
-      rpcAll('hr_attendance_log', { p_from: date, p_to: date }),
-      supabase.rpc('hr_attendance_summary', { p_date: date }),
-    ]);
-    const error = log.error || sum.error;
-    setState({ loading: false, error, rows: log.data ?? [], summary: sum.data?.[0] ?? null });
-  }, [date]);
-  useEffect(() => { load(); }, [load]);
-  return { ...state, reload: load };
 }
 
 /** Satu sisi (masuk/pulang) di modal detail. */
@@ -140,23 +120,16 @@ function ExportModal({ defaultDate, onClose, onDone }) {
     if (daysBetween(from, to) + 1 > MAX_EXPORT_DAYS) return setError(`Rentang maksimal ${MAX_EXPORT_DAYS} hari.`);
     setBusy(true);
     setError(null);
-    const { data, error: err } = await rpcAll('hr_attendance_log', { p_from: from, p_to: to });
+    // CSV dibuat server (stream) lalu diunduh apa adanya.
+    let count;
+    try {
+      count = await exportAttendanceLog(from, to);
+    } catch (err) {
+      setBusy(false);
+      return setError(errorMessage(err, 'Ekspor gagal. Coba lagi.'));
+    }
     setBusy(false);
-    if (err) return setError(rpcError(err, 'Ekspor gagal. Coba lagi.'));
-
-    // Hari libur/akhir pekan tanpa catatan tidak ikut diekspor.
-    const rows = data.filter((r) => r.is_workday || r.attendance_id);
-    downloadCsv(
-      `presensi_${from}_${to}.csv`,
-      ['Nama', 'NIP', 'Divisi', 'Tanggal', 'Masuk', 'Pulang', 'Status', 'Mode', 'Jarak masuk (m)'],
-      rows.map((r) => [
-        r.full_name, r.nip, r.division_name, r.date,
-        timeJakarta(r.clock_in_at), timeJakarta(r.clock_out_at),
-        r.status === 'pulang_cepat' ? `${statusText(r)}, pulang cepat` : statusText(r),
-        MODE_LABEL[r.mode], r.clock_in_distance_m,
-      ]),
-    );
-    onDone(`${rows.length} baris diekspor.`);
+    onDone(`${count} baris diekspor.`);
     return undefined;
   };
 
@@ -186,7 +159,7 @@ function ExportModal({ defaultDate, onClose, onDone }) {
             <input id="exp-to" type="date" value={to} min={from || undefined} onChange={(e) => setTo(e.target.value)} className={cx(inputCls, 'num')} />
           </Field>
         </div>
-        <p className="text-xs text-faint">Kolom: nama, NIP, divisi, tanggal, masuk, pulang, status, mode, jarak.</p>
+        <p className="text-xs text-faint">Kolom: tanggal, NIP, nama, departemen, jabatan, status, mode, jam masuk dan pulang, terlambat, jarak, akurasi, serta koordinat.</p>
       </form>
     </Modal>
   );
@@ -202,14 +175,10 @@ export default function HRAttendancePage({ onRequestsChanged }) {
   const [statusFilter, setStatusFilter] = useState('semua');
   const [query, setQuery] = useState('');
   const [page, setPage] = useState(1);
-  const [divisions, setDivisions] = useState([]);
+  const { divisions } = useMasterData();
   const [detail, setDetail] = useState(null);
   const [showExport, setShowExport] = useState(false);
   const log = useAttendanceLog(date);
-
-  useEffect(() => {
-    supabase.from('divisions').select('id, name').order('name').then(({ data }) => setDivisions(data ?? []));
-  }, []);
 
   // Persetujuan cuti mengubah presensi (cuti/sakit/izin), jadi log ikut dimuat ulang.
   const handleRequestsChanged = () => {
@@ -231,7 +200,7 @@ export default function HRAttendancePage({ onRequestsChanged }) {
   const setFilter = (fn) => (v) => { fn(v); setPage(1); };
 
   const s = log.summary;
-  const isWorkday = log.rows[0]?.is_workday ?? true;
+  const { isWorkday } = log;
   const metrics = [
     { label: 'Tepat waktu', value: s?.tepat_waktu, note: s?.total ? `${Math.round((s.tepat_waktu / s.total) * 100)}% dari ${s.total} karyawan` : 'Belum ada data' },
     { label: 'Terlambat', value: s?.terlambat, note: s?.avg_late_minutes ? `Rata-rata ${s.avg_late_minutes} menit` : 'Tidak ada', tone: 'text-warning' },
@@ -322,7 +291,7 @@ export default function HRAttendancePage({ onRequestsChanged }) {
 
         {log.error ? (
           <div className="px-6 py-12 text-center">
-            <p className="text-sm text-danger">{rpcError(log.error, 'Log presensi gagal dimuat.')}</p>
+            <p className="text-sm text-danger">{errorMessage(log.error, 'Log presensi gagal dimuat.')}</p>
             <Button variant="secondary" className="mt-4" onClick={log.reload}>Coba lagi</Button>
           </div>
         ) : (

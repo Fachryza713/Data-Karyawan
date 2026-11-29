@@ -2,18 +2,18 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate, useParams } from 'react-router-dom';
 import {
   ArrowLeft, Loader2, AlertCircle, Calculator, Banknote, RotateCcw, MessageSquare, MessageSquareText,
-  Lock, Info, TriangleAlert, Search,
+  Lock, Info, TriangleAlert, Search, FileText, RefreshCw,
 } from 'lucide-react';
 import {
   PageHeader, Card, CardHeader, Badge, Button, IconButton, Modal, Field, Avatar, Eyebrow, useToast, inputCls, cx,
 } from '../ui';
 import { FieldError } from '../LoginPage';
-import { supabase } from '../../lib/supabase';
+import { isApiError } from '../../api/client';
 import { formatRupiah } from '../../lib/hr';
 import { dateTimeJakarta } from '../../lib/leave';
 import {
   RUN_STATUS, EMPLOYER_PARTS, PERIOD_RE, periodLabel, groupDigits, parseDigits, bpjsEmployee, payrollError,
-  usePayrollRun, sumSlips,
+  usePayrollRun, sumSlips, usePayrollActions, useEmployerContributions, usePayslipStatus,
 } from '../../lib/payroll';
 
 const MAX_AMOUNT = 99999999999;
@@ -101,6 +101,11 @@ function PayslipRow({ slip, editable, onSave, onOpenNote }) {
         {editable
           ? <MoneyInput value={slip.pph21} label={`PPh 21 ${name}`} onCommit={(n) => onSave(slip, { pph21: n })} />
           : <span className="num">{groupDigits(slip.pph21)}</span>}
+      </td>
+      <td className="px-3 py-2.5 text-right">
+        {editable
+          ? <MoneyInput value={slip.other_deductions} label={`Potongan lain ${name}`} onCommit={(n) => onSave(slip, { other_deductions: n })} />
+          : <span className="num">{groupDigits(slip.other_deductions)}</span>}
       </td>
       <td className={cx('num px-3 py-2.5 text-right font-semibold', negative && 'text-danger')}>{groupDigits(slip.net)}</td>
       <td className="px-3 py-2.5 text-right">
@@ -218,9 +223,88 @@ function ConfirmModal({ action, onClose, onConfirm }) {
   );
 }
 
+/**
+ * Status pembuatan PDF slip oleh worker (FINAL/PAID). Dimuat ulang tiap 5 detik selama
+ * masih ada yang antre; slip gagal bisa dibuat ulang.
+ */
+function PayslipPdfCard({ periodId, toast }) {
+  const pdf = usePayslipStatus(periodId, true);
+  const s = pdf.status;
+  const queued = s?.counts.QUEUED ?? 0;
+  const failed = s?.counts.FAILED ?? 0;
+
+  const regenerate = async (scope) => {
+    try {
+      const res = await pdf.regenerate.mutateAsync(scope);
+      toast(res.queued ? `${res.queued} slip PDF masuk antrean.` : 'Tidak ada slip yang perlu dibuat ulang.');
+    } catch (err) {
+      toast(payrollError(err, 'PDF slip gagal dibuat ulang. Coba lagi.'), 'error');
+    }
+  };
+  const busy = pdf.regenerate.isPending;
+
+  return (
+    <Card className="mt-5">
+      <CardHeader
+        title="PDF slip gaji"
+        description={queued > 0 ? 'Sedang dibuat. Status diperbarui otomatis tiap 5 detik.' : 'Dibuat otomatis setelah payroll final dan dikirim ke karyawan.'}
+        action={(
+          <div className="flex items-center gap-2">
+            {failed > 0 && (
+              <Button size="sm" onClick={() => regenerate('FAILED')} disabled={busy} aria-busy={busy || undefined}>
+                {busy ? <Loader2 size={14} className="animate-spin" aria-hidden="true" /> : <RefreshCw size={14} aria-hidden="true" />}
+                Buat ulang yang gagal
+              </Button>
+            )}
+            <Button size="sm" variant="secondary" onClick={() => regenerate('ALL')} disabled={busy || !s}>
+              <FileText size={14} aria-hidden="true" /> Buat ulang semua
+            </Button>
+          </div>
+        )}
+      />
+      {pdf.loading ? (
+        <p className="px-5 py-6 text-sm text-muted"><Loader2 size={16} className="mr-2 inline animate-spin" aria-hidden="true" />Memuat status PDF…</p>
+      ) : pdf.error ? (
+        <div className="px-5 py-6 text-sm">
+          <p className="text-danger">{payrollError(pdf.error, 'Status PDF gagal dimuat.')}</p>
+          <Button variant="secondary" size="sm" className="mt-3" onClick={pdf.reload}>Coba lagi</Button>
+        </div>
+      ) : s && (
+        <div className="p-5">
+          <dl className="grid grid-cols-2 gap-4 text-sm sm:grid-cols-4">
+            {[
+              ['Siap', s.counts.READY, 'text-success'],
+              ['Antre', queued, queued ? 'text-accent-text' : ''],
+              ['Gagal', failed, failed ? 'text-danger' : ''],
+              ['Belum dibuat', s.counts.NONE, ''],
+            ].map(([label, value, tone]) => (
+              <div key={label}>
+                <dt><Eyebrow>{label}</Eyebrow></dt>
+                <dd className={cx('num mt-0.5 text-lg font-semibold', tone)}>
+                  {value} <span className="text-sm font-normal text-faint">/ {s.total}</span>
+                </dd>
+              </div>
+            ))}
+          </dl>
+          {s.failed.length > 0 && (
+            <ul className="mt-4 divide-y divide-line rounded-lg border border-line text-[13px]">
+              {s.failed.map((f) => (
+                <li key={f.itemId} className="flex flex-wrap items-baseline justify-between gap-2 px-3 py-2">
+                  <span><span className="font-medium">{f.employeeName}</span> <span className="num text-faint">{f.nip}</span></span>
+                  <span className="text-danger">{f.error ?? 'Gagal dibuat'}</span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
+    </Card>
+  );
+}
+
 function StatusNote({ status }) {
   const text = {
-    draft: 'Draft: bonus dan PPh 21 bisa diubah langsung di tabel (simpan dengan Enter atau pindah kolom). Slip belum terlihat oleh karyawan.',
+    draft: 'Draft: bonus, PPh 21, dan potongan lain bisa diubah langsung di tabel (simpan dengan Enter atau pindah kolom). Slip belum terlihat oleh karyawan.',
     final: 'Final: slip sudah terbit ke karyawan dan terkunci. Buka kembali untuk koreksi.',
     paid: 'Dibayar: payroll sudah ditransfer dan tidak bisa diubah lagi.',
   }[status];
@@ -264,12 +348,15 @@ export default function PayrollRunDetailPage() {
   useEffect(() => {
     const created = location.state?.created;
     if (!created) return;
-    toast(`Draft payroll dibuat untuk ${created.payslips} karyawan.`);
+    if (created.runError) toast(`Periode dibuat, tetapi slip belum dihitung: ${created.runError}`, 'error');
+    else toast(`Draft payroll dibuat untuk ${created.payslips} karyawan.`);
     navigate(location.pathname, { replace: true, state: null });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const { run, slips } = data;
+  const runActions = usePayrollActions(run?.id);
+  const contributions = useEmployerContributions(run?.id);
   const label = periodLabel(period);
   const totals = useMemo(() => sumSlips(slips), [slips]);
   const editable = run?.status === 'draft';
@@ -281,21 +368,16 @@ export default function PayrollRunDetailPage() {
       || (s.employee?.nip ?? '').toLowerCase().includes(q));
   }, [slips, query]);
 
-  // Hanya kolom yang diubah yang dikirim (null = tidak diubah di server), jadi simpan bonus
-  // dan PPh 21 beruntun pada baris yang sama tidak saling menimpa.
+  // Hanya kolom yang diubah yang dikirim (PATCH), jadi simpan bonus, PPh 21, dan potongan
+  // beruntun pada baris yang sama tidak saling menimpa.
   const saveSlip = async (slip, patch) => {
-    const { data: row, error } = await supabase.rpc('update_payslip_manual', {
-      p_id: slip.id,
-      p_bonus: 'bonus' in patch ? patch.bonus : null,
-      p_pph21: 'pph21' in patch ? patch.pph21 : null,
-      p_note: 'note' in patch ? patch.note : slip.note,
-    });
-    if (error) {
+    try {
+      await runActions.saveItem(slip, patch);
+    } catch (error) {
       toast(payrollError(error, 'Slip gagal disimpan. Coba lagi.'), 'error');
-      if (/tidak bisa diubah/.test(error.message ?? '')) data.reload(); // status berubah di tab lain
+      if (isApiError(error) && error.status === 409) data.reload(); // status berubah di tab lain
       return false;
     }
-    data.replaceSlip(row);
     return true;
   };
 
@@ -311,7 +393,7 @@ export default function PayrollRunDetailPage() {
           <p>Bonus, PPh 21, dan catatan yang sudah diisi tetap. Karyawan yang baru aktif ditambahkan, yang nonaktif dikeluarkan.</p>
         </>
       ),
-      call: () => supabase.rpc('recalculate_payroll_run', { p_run_id: run.id }),
+      call: () => runActions.recalc(),
     },
     finalize: {
       title: 'Finalisasi payroll',
@@ -326,7 +408,7 @@ export default function PayrollRunDetailPage() {
           <p>Setelah final, slip terbit ke karyawan dan tidak bisa diubah kecuali payroll dibuka kembali.</p>
         </>
       ),
-      call: () => supabase.rpc('finalize_payroll_run', { p_run_id: run.id }),
+      call: () => runActions.finalize(),
       success: `Payroll ${label} difinalisasi. Slip sudah terbit ke karyawan.`,
     },
     paid: {
@@ -342,7 +424,7 @@ export default function PayrollRunDetailPage() {
           <p>Payroll yang sudah dibayar tidak bisa dibuka kembali.</p>
         </>
       ),
-      call: () => supabase.rpc('mark_payroll_paid', { p_run_id: run.id }),
+      call: () => runActions.markPaid(),
       success: `Payroll ${label} ditandai dibayar.`,
     },
     reopen: {
@@ -352,24 +434,25 @@ export default function PayrollRunDetailPage() {
       confirmLabel: 'Buka kembali',
       reason: true,
       body: <p>Payroll {label} kembali menjadi draft. Slip disembunyikan dari karyawan sampai difinalisasi lagi.</p>,
-      call: (reason) => supabase.rpc('reopen_payroll_run', { p_run_id: run.id, p_reason: reason }),
+      call: (reason) => runActions.reopen(reason),
       success: `Payroll ${label} dibuka kembali sebagai draft.`,
     },
   } : {};
 
   const runAction = async (key, reason) => {
-    const { data: result, error } = await actions[key].call(reason);
-    if (error) {
-      if (error.code === 'P0001') data.reload();
+    let result;
+    try {
+      result = await actions[key].call(reason);
+    } catch (error) {
+      // 409: status berubah di tab lain; tampilkan data terbaru.
+      if (isApiError(error) && error.status === 409) data.reload();
       return payrollError(error);
     }
     setConfirm(null);
     if (key === 'recalc') {
       setSkipped(result?.skipped ?? []);
-      await data.reload();
       toast(`Payroll dihitung ulang untuk ${result?.payslips ?? 0} karyawan.`);
     } else {
-      data.setRun(result);
       toast(actions[key].success);
     }
     return null;
@@ -422,12 +505,14 @@ export default function PayrollRunDetailPage() {
     paid: `dibayar ${dateTimeJakarta(run.paid_at)}`,
   }[run.status];
 
+  // Iuran perusahaan dari rekap server (GET .../employer-contributions); jumlah slip sebagai cadangan.
+  const employer = contributions.totals ?? totals.employer;
   const metrics = [
     { label: 'Bruto', value: totals.gross, note: 'Gaji pokok + tunjangan + bonus' },
     { label: 'BPJS karyawan', value: totals.bpjs, note: 'Kesehatan, JHT, JP' },
     { label: 'PPh 21', value: totals.pph21, note: 'Diisi manual oleh HR' },
     { label: 'Take home pay', value: totals.net, note: `${slips.length} karyawan`, strong: true },
-    { label: 'BPJS perusahaan', value: totals.employer.total, note: 'Tidak memotong slip' },
+    { label: 'BPJS perusahaan', value: employer.total, note: 'Tidak memotong slip' },
   ];
 
   return (
@@ -509,13 +594,14 @@ export default function PayrollRunDetailPage() {
                 <th scope="col" className="px-3 py-2.5 text-right font-medium">Bonus</th>
                 <th scope="col" className="px-3 py-2.5 text-right font-medium">BPJS</th>
                 <th scope="col" className="px-3 py-2.5 text-right font-medium">PPh 21</th>
+                <th scope="col" className="px-3 py-2.5 text-right font-medium">Potongan lain</th>
                 <th scope="col" className="px-3 py-2.5 text-right font-medium">Take home pay</th>
                 <th scope="col" className="w-12 px-3 py-2.5"><span className="sr-only">Catatan</span></th>
               </tr>
             </thead>
             <tbody className="divide-y divide-line">
               {visible.length === 0 && (
-                <tr><td colSpan={8} className="px-5 py-10 text-center text-muted">
+                <tr><td colSpan={9} className="px-5 py-10 text-center text-muted">
                   {slips.length === 0 ? 'Belum ada slip di payroll ini.' : 'Tidak ada karyawan yang cocok.'}
                 </td></tr>
               )}
@@ -533,6 +619,7 @@ export default function PayrollRunDetailPage() {
                 <td className="num px-3 py-3 text-right">{groupDigits(totals.bonus)}</td>
                 <td className="num px-3 py-3 text-right">{groupDigits(totals.bpjs)}</td>
                 <td className="num px-3 py-3 text-right">{groupDigits(totals.pph21)}</td>
+                <td className="num px-3 py-3 text-right">{groupDigits(totals.other_deductions)}</td>
                 <td className="num px-3 py-3 text-right">{groupDigits(totals.net)}</td>
                 <td />
               </tr>
@@ -550,12 +637,12 @@ export default function PayrollRunDetailPage() {
               {EMPLOYER_PARTS.map((p) => (
                 <div key={p.key} className="flex justify-between gap-3">
                   <dt className="text-muted">{p.label}</dt>
-                  <dd className="num">{formatRupiah(totals.employer[p.key])}</dd>
+                  <dd className="num">{formatRupiah(employer[p.key])}</dd>
                 </div>
               ))}
               <div className="flex justify-between gap-3 border-t border-line pt-2 font-semibold">
                 <dt>Total perusahaan</dt>
-                <dd className="num">{formatRupiah(totals.employer.total)}</dd>
+                <dd className="num">{formatRupiah(employer.total)}</dd>
               </div>
             </dl>
           </div>
@@ -578,11 +665,13 @@ export default function PayrollRunDetailPage() {
               </div>
             </dl>
             <p className="mt-4 text-xs text-faint">
-              Total setoran BPJS bulan ini: <span className="num font-medium text-muted">{formatRupiah(totals.bpjs + totals.employer.total)}</span>
+              Total setoran BPJS bulan ini: <span className="num font-medium text-muted">{formatRupiah(totals.bpjs + Number(employer.total))}</span>
             </p>
           </div>
         </div>
       </Card>
+
+      {run.status !== 'draft' && <PayslipPdfCard periodId={run.id} toast={toast} />}
 
       {noteSlip && (
         <NoteModal

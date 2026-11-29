@@ -23,7 +23,6 @@ export default defineConfig(({ mode }) => {
           // Pustaka pihak ketiga dipisah dari kode aplikasi agar bisa di-cache browser antar-rilis.
           manualChunks: {
             react: ['react', 'react-dom', 'react-router-dom'],
-            supabase: ['@supabase/supabase-js'],
             query: ['@tanstack/react-query'],
           },
         },

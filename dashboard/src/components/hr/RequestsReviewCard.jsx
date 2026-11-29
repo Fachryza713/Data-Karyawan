@@ -1,25 +1,16 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Check, X, Paperclip, Loader2, RefreshCw, ExternalLink } from 'lucide-react';
 import {
   Card, Badge, Button, IconButton, Modal, Avatar, Field, Pagination, cx, inputCls,
 } from '../ui';
 import { FieldError } from '../LoginPage';
-import { supabase } from '../../lib/supabase';
-import { useAuth } from '../../context/AuthContext';
+import { errorMessage } from '../../api/client';
 import { REQUEST_STATUS, KIND_LABEL, dateTimeJakarta } from '../../lib/leave';
-import { rpcMessage, attachmentUrl } from '../../lib/hrRequests';
+import { usePendingRequests, useRequestDetail, useRequestHistory, useReviewRequest } from '../../lib/hrRequests';
 import { formatDate } from '../../lib/hr';
 
 const PENDING_PREVIEW = 5;
 const HISTORY_PER_PAGE = 10;
-
-const REQUEST_FIELDS = `
-  id, employee_id, kind, start_date, end_date, working_days, reason, destination, attachment_path,
-  status, review_note, reviewed_at, created_at,
-  leave_type:leave_types(code, name, deducts_quota),
-  employee:profiles!requests_employee_id_fkey(full_name, nip, photo_url, division:divisions(name), position:positions(name)),
-  reviewer:profiles!requests_reviewed_by_fkey(full_name)
-`;
 
 const PENDING_FILTERS = [
   { id: 'semua', label: 'Semua' },
@@ -51,72 +42,20 @@ const rangeText = (r) => (r.start_date === r.end_date
   : `${formatDate(r.start_date)} – ${formatDate(r.end_date)}`);
 const employeeMeta = (r) => [r.employee?.position?.name, r.employee?.division?.name].filter(Boolean).join(' · ') || '—';
 
-/** Kirim keputusan ke server. decision = 'disetujui' | 'ditolak'. */
-const reviewRequest = (id, decision, note = null) =>
-  supabase.rpc('review_request', { p_id: id, p_decision: decision, p_note: note });
-
-/** Pengajuan menunggu, tanggal mulai terdekat dulu. Milik HR sendiri tidak ditampilkan (tidak bisa diproses). */
-function usePendingRequests() {
-  const { profile } = useAuth();
-  const [state, setState] = useState({ loading: true, error: null, rows: [] });
-  const load = useCallback(async () => {
-    setState((s) => ({ ...s, loading: true, error: null }));
-    const { data, error } = await supabase.from('requests')
-      .select(REQUEST_FIELDS)
-      .eq('status', 'menunggu')
-      .neq('employee_id', profile.id)
-      .order('start_date', { ascending: true })
-      .order('created_at', { ascending: true })
-      .limit(200);
-    setState({ loading: false, error, rows: data ?? [] });
-  }, [profile.id]);
-  useEffect(() => { load(); }, [load]);
-  return { ...state, reload: load };
-}
-
-/** Riwayat pengajuan yang sudah diproses HR, terbaru dulu, dipaginasi di server. */
-function useRequestHistory(status, page, enabled) {
-  const [state, setState] = useState({ loading: true, error: null, rows: [], total: 0 });
-  const load = useCallback(async () => {
-    setState((s) => ({ ...s, loading: true, error: null }));
-    const from = (page - 1) * HISTORY_PER_PAGE;
-    const { data, error, count } = await supabase.from('requests')
-      .select(REQUEST_FIELDS, { count: 'exact' })
-      .in('status', status === 'semua' ? ['disetujui', 'ditolak'] : [status])
-      .order('reviewed_at', { ascending: false, nullsFirst: false })
-      .order('created_at', { ascending: false })
-      .range(from, from + HISTORY_PER_PAGE - 1);
-    setState({ loading: false, error, rows: data ?? [], total: count ?? 0 });
-  }, [status, page]);
-  useEffect(() => { if (enabled) load(); }, [enabled, load]);
-  return { ...state, reload: load };
-}
-
-/** Saldo cuti tahunan karyawan pada tahun tanggal mulai (hanya untuk jenis yang memotong kuota). */
-function useBalanceFor(r) {
+/** Saldo cuti karyawan dari detail pengajuan (hanya untuk jenis yang memotong kuota). */
+function balanceFor(r, detail) {
   const deducts = r.kind === 'leave' && !!r.leave_type?.deducts_quota;
-  const year = Number(r.start_date.slice(0, 4));
-  const [state, setState] = useState({ loading: deducts, balance: null });
-  useEffect(() => {
-    if (!deducts) return undefined;
-    let cancelled = false;
-    supabase.from('leave_balances').select('quota, used')
-      .eq('employee_id', r.employee_id).eq('year', year).maybeSingle()
-      .then(({ data }) => { if (!cancelled) setState({ loading: false, balance: data ?? null }); });
-    return () => { cancelled = true; };
-  }, [deducts, r.employee_id, year]);
-  return { deducts, year, ...state };
+  const year = detail.balance?.year ?? Number(r.start_date.slice(0, 4));
+  return { deducts, year, loading: detail.loading, balance: detail.balance };
 }
 
-/** Pratinjau lampiran privat lewat signed URL (berlaku 5 menit). */
-function AttachmentPreview({ path }) {
-  const [state, setState] = useState({ loading: true, url: null });
-  useEffect(() => {
-    let cancelled = false;
-    setState({ loading: true, url: null });
-    attachmentUrl(path).then((url) => { if (!cancelled) setState({ loading: false, url }); });
-    return () => { cancelled = true; };
-  }, [path]);
+/**
+ * Pratinjau lampiran privat lewat presigned URL (berlaku 5 menit). Key lampiran tidak
+ * berekstensi, jadi dicoba sebagai gambar dulu; jika gagal (PDF) ditampilkan di iframe.
+ */
+function AttachmentPreview({ detail }) {
+  const [asImage, setAsImage] = useState(true);
+  const state = { loading: detail.loading, url: detail.attachmentUrl };
 
   if (state.loading) {
     return (
@@ -130,10 +69,13 @@ function AttachmentPreview({ path }) {
   }
   return (
     <div>
-      {/\.pdf$/i.test(path) ? (
-        <iframe src={state.url} title="Pratinjau lampiran" className="h-80 w-full rounded-lg border border-line bg-subtle" />
+      {asImage ? (
+        <img
+          src={state.url} alt="Lampiran pengajuan" onError={() => setAsImage(false)}
+          className="max-h-80 w-full rounded-lg border border-line bg-subtle object-contain"
+        />
       ) : (
-        <img src={state.url} alt="Lampiran pengajuan" className="max-h-80 w-full rounded-lg border border-line bg-subtle object-contain" />
+        <iframe src={state.url} title="Pratinjau lampiran" className="h-80 w-full rounded-lg border border-line bg-subtle" />
       )}
       <a
         href={state.url} target="_blank" rel="noopener noreferrer"
@@ -172,7 +114,9 @@ function RequestDetailModal({ request: r, initialRejecting, onClose, onReviewed,
   const [error, setError] = useState(null);
   const [busy, setBusy] = useState(null); // keputusan yang sedang dikirim
   const noteRef = useRef(null);
-  const bal = useBalanceFor(r);
+  const detail = useRequestDetail(r.id);
+  const review = useReviewRequest();
+  const bal = balanceFor(r, detail);
   const st = REQUEST_STATUS[r.status];
 
   // Ditunda satu tick: Modal memfokuskan panelnya sendiri saat pertama dibuka.
@@ -191,13 +135,16 @@ function RequestDetailModal({ request: r, initialRejecting, onClose, onReviewed,
     }
     setBusy(decision);
     setError(null);
-    const { error: err } = await reviewRequest(r.id, decision, decision === 'ditolak' ? note.trim() : null);
-    setBusy(null);
-    if (err) {
-      setError(rpcMessage(err, 'Pengajuan gagal diproses. Coba lagi.'));
+    try {
+      await review.mutateAsync({ id: r.id, decision, note: decision === 'ditolak' ? note.trim() : undefined });
+    } catch (err) {
+      setBusy(null);
+      // 409: "Pengajuan sudah diproses" atau "Saldo cuti tidak cukup" dari server.
+      setError(errorMessage(err, 'Pengajuan gagal diproses. Coba lagi.'));
       onFailed?.();
       return;
     }
+    setBusy(null);
     onReviewed(r, decision);
   };
 
@@ -286,10 +233,10 @@ function RequestDetailModal({ request: r, initialRejecting, onClose, onReviewed,
         )}
       </dl>
 
-      {r.attachment_path && (
+      {r.has_attachment && (
         <div className="mt-5">
           <p className="mb-2 text-[13px] font-medium">Lampiran</p>
-          <AttachmentPreview path={r.attachment_path} />
+          <AttachmentPreview detail={detail} />
         </div>
       )}
 
@@ -334,7 +281,7 @@ function PendingItem({ r, busy, disabled, onApprove, onReject, onOpen }) {
         <p className="mt-2 line-clamp-2 break-words text-sm text-muted">{r.reason}</p>
         <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-faint">
           <button type="button" onClick={onOpen} className="font-medium text-accent-text hover:underline">Lihat detail</button>
-          {r.attachment_path && (
+          {r.has_attachment && (
             <span className="inline-flex items-center gap-1"><Paperclip size={12} aria-hidden="true" /> Ada lampiran</span>
           )}
           <span>Diajukan <span className="num">{dateTimeJakarta(r.created_at)}</span></span>
@@ -409,7 +356,8 @@ export default function RequestsReviewCard({ className, toast, onChanged }) {
   const [detail, setDetail] = useState(null); // { request, rejecting }
   const [busyId, setBusyId] = useState(null);
   const pending = usePendingRequests();
-  const history = useRequestHistory(historyStatus, historyPage, view === 'riwayat');
+  const history = useRequestHistory(historyStatus, historyPage, HISTORY_PER_PAGE, view === 'riwayat');
+  const review = useReviewRequest();
 
   const counts = useMemo(() => {
     const c = { semua: pending.rows.length, cuti: 0, sakit: 0, remote: 0 };
@@ -428,21 +376,21 @@ export default function RequestsReviewCard({ className, toast, onChanged }) {
       decision === 'disetujui' ? `Pengajuan ${name} disetujui.` : `Pengajuan ${name} ditolak.`,
       decision === 'disetujui' ? 'success' : 'error',
     );
-    pending.reload();
-    if (view === 'riwayat') history.reload();
+    // Antrean, riwayat, badge, dan log presensi sudah diinvalidasi oleh useReviewRequest.
     onChanged?.();
   };
 
   const approveInline = async (r) => {
     if (busyId) return;
     setBusyId(r.id);
-    const { error } = await reviewRequest(r.id, 'disetujui');
-    setBusyId(null);
-    if (error) {
-      toast(rpcMessage(error, 'Pengajuan gagal diproses. Coba lagi.'), 'error');
-      pending.reload();
+    try {
+      await review.mutateAsync({ id: r.id, decision: 'disetujui' });
+    } catch (error) {
+      setBusyId(null);
+      toast(errorMessage(error, 'Pengajuan gagal diproses. Coba lagi.'), 'error');
       return;
     }
+    setBusyId(null);
     afterReview(r, 'disetujui');
   };
 
