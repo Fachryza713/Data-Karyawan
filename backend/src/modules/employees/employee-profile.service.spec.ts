@@ -259,4 +259,62 @@ describe('EmployeeProfileService: foto profil', () => {
     expect(warn).toHaveBeenCalled();
     warn.mockRestore();
   });
+
+  it('hapus foto: photoKey null, audit dicatat, object dihapus setelah tersimpan', async () => {
+    const { service, storage, employee, audit } = setup(
+      employeeRow({ photoKey: oldKey }),
+    );
+
+    const result = await service.removePhoto(IDS.user);
+
+    expect(firstArgs(employee.findUnique).where).toEqual({ userId: IDS.user });
+    expect(firstArgs(employee.update)).toMatchObject({
+      where: { id: IDS.employee },
+      data: { photoKey: null },
+    });
+    expect(audit.recordChange.mock.calls[0][0]).toMatchObject({
+      entityId: IDS.employee,
+      before: { photoKey: oldKey },
+      after: { photoKey: null },
+    });
+    expect(storage.delete).toHaveBeenCalledWith(oldKey);
+    expect(result.photoUrl).toBeNull();
+  });
+
+  it('hapus foto saat belum ada foto: idempoten, tidak menulis apa pun', async () => {
+    const { service, storage, employee, audit } = setup(
+      employeeRow({ photoKey: null }),
+    );
+
+    await expect(service.removePhoto(IDS.user)).resolves.toMatchObject({
+      id: IDS.employee,
+      photoUrl: null,
+    });
+    expect(employee.update).not.toHaveBeenCalled();
+    expect(audit.recordChange).not.toHaveBeenCalled();
+    expect(storage.delete).not.toHaveBeenCalled();
+  });
+
+  it('hapus foto: gagal menghapus object tidak menggagalkan request', async () => {
+    const { service, storage } = setup(employeeRow({ photoKey: oldKey }));
+    storage.delete.mockRejectedValue(new Error('storage mati'));
+    const warn = jest
+      .spyOn(Logger.prototype, 'warn')
+      .mockImplementation(() => undefined);
+
+    await expect(service.removePhoto(IDS.user)).resolves.toMatchObject({
+      photoUrl: null,
+    });
+    expect(warn).toHaveBeenCalled();
+    warn.mockRestore();
+  });
+
+  it('hapus foto akun tanpa data karyawan: 404', async () => {
+    const { service, employee } = setup();
+    employee.findUnique.mockResolvedValue(null);
+
+    await expect(service.removePhoto(IDS.user)).rejects.toThrow(
+      NotFoundException,
+    );
+  });
 });

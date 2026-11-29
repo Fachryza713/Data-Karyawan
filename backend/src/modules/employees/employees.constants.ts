@@ -10,6 +10,7 @@ export const EmployeeAuditActions = {
   restore: 'employee.restore',
   selfUpdate: 'employee.self_update',
   photoUpdate: 'employee.photo_update',
+  photoDelete: 'employee.photo_delete',
 } as const;
 
 export const EmployeeMessages = {

@@ -33,6 +33,7 @@ import {
   ListMyLeaveRequestsQueryDto,
 } from './dto/leave-request.dto.js';
 import {
+  AttachmentLinkDto,
   AttachmentUploadUrlResponseDto,
   LeaveRequestResponseDto,
   MyLeaveRequestPageDto,
@@ -126,6 +127,25 @@ export class MyLeaveRequestsController {
     @Query() query: ListMyLeaveRequestsQueryDto,
   ): Promise<MyLeaveRequestPageDto> {
     return this.requests.listMine(user.id, query);
+  }
+
+  @Get(':id/attachment')
+  @ApiOperation({
+    summary: 'Link lampiran pengajuan saya',
+    description:
+      'Presigned GET berlaku 5 menit. Pengajuan orang lain atau tanpa lampiran = 404.',
+  })
+  @ApiOkResponse({ type: AttachmentLinkDto })
+  @ApiBadRequestResponse({
+    description: 'id bukan UUID',
+    type: ErrorResponseDto,
+  })
+  @ApiNotFoundResponse({ type: ErrorResponseDto })
+  attachment(
+    @CurrentUser() user: AuthUser,
+    @Param('id', ParseUUIDPipe) id: string,
+  ): Promise<AttachmentLinkDto> {
+    return this.requests.attachmentLink(user.id, id);
   }
 
   @Post(':id/cancel')

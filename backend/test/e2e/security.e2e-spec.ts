@@ -15,6 +15,7 @@ import { E2E_PASSWORD, INSIDE_OFFICE } from './seed.js';
  * @Roles(...) atau, jika memang untuk semua role, didaftarkan di sini.
  */
 const ANY_ROLE_ROUTES = [
+  'DELETE /api/v1/employees/me/photo',
   'GET /api/v1/auth/me',
   'GET /api/v1/employees/me',
   'GET /api/v1/holidays',

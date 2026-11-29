@@ -167,6 +167,39 @@ export class EmployeeProfileService {
     return this.serializer.toDto(row);
   }
 
+  /**
+   * Hapus foto profil saya. Idempoten: tanpa foto langsung mengembalikan data.
+   * Object di storage dihapus setelah perubahan tersimpan (gagal hapus hanya
+   * dicatat, sama seperti saat mengganti foto).
+   */
+  async removePhoto(userId: string): Promise<EmployeeResponseDto> {
+    const current = await this.findMine(userId);
+    if (!current.photoKey) {
+      return this.serializer.toDto(current);
+    }
+
+    const row = await this.prisma.client.$transaction(async (tx) => {
+      const updated = await tx.employee.update({
+        where: { id: current.id },
+        data: { photoKey: null },
+        select: EMPLOYEE_SELECT,
+      });
+      await this.audit.recordChange(
+        {
+          entity: ENTITY,
+          entityId: current.id,
+          before: { photoKey: current.photoKey },
+          after: { photoKey: null },
+        },
+        tx,
+      );
+      return updated;
+    });
+
+    await this.deleteQuietly(current.photoKey);
+    return this.serializer.toDto(row);
+  }
+
   private async findMine(userId: string): Promise<EmployeeRow> {
     const row = await this.prisma.client.employee.findUnique({
       where: { userId },

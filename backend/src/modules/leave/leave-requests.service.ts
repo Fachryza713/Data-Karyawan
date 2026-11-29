@@ -39,11 +39,13 @@ import type {
   ListMyLeaveRequestsQueryDto,
 } from './dto/leave-request.dto.js';
 import type {
+  AttachmentLinkDto,
   AttachmentUploadUrlResponseDto,
   LeaveRequestResponseDto,
   LeaveTypeResponseDto,
   MyLeaveRequestPageDto,
 } from './dto/leave-response.dto.js';
+import { presignAttachment } from './attachment-link.js';
 import { LeaveBalanceService } from './leave-balance.service.js';
 import {
   assertAttachmentRule,
@@ -284,6 +286,25 @@ export class LeaveRequestsService {
     });
     this.events.emit(AppEvents.leaveRequestCancelled, { requestId: id });
     return toLeaveRequestDto(row);
+  }
+
+  /**
+   * Link unduh lampiran pengajuan saya (presigned GET 5 menit). Pengajuan
+   * orang lain = 404 (keberadaannya tidak dibocorkan), tanpa lampiran = 404.
+   */
+  async attachmentLink(userId: string, id: string): Promise<AttachmentLinkDto> {
+    const employeeId = await findOwnEmployeeId(this.prisma, userId);
+    const row = await this.prisma.client.leaveRequest.findFirst({
+      where: { id, employeeId },
+      select: { attachmentKey: true },
+    });
+    if (!row) {
+      throw new NotFoundException(LeaveMessages.notFound);
+    }
+    if (!row.attachmentKey) {
+      throw new NotFoundException(LeaveMessages.noAttachment);
+    }
+    return presignAttachment(this.storage, row.attachmentKey, this.clock.now());
   }
 
   private async findLeaveType(id: string): Promise<LeaveTypeRow> {
