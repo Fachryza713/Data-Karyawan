@@ -1,0 +1,51 @@
+name: Dashboard CI
+
+# Lint + build frontend. Di Vercel, job ini dijadikan Deployment Check:
+# deployment production baru dipasang ke domain setelah job ini hijau.
+on:
+  push:
+    branches: [master]
+    paths:
+      - 'dashboard/**'
+      - '.github/workflows/dashboard.yml'
+  pull_request:
+    paths:
+      - 'dashboard/**'
+      - '.github/workflows/dashboard.yml'
+
+concurrency:
+  group: dashboard-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  ci:
+    name: Lint + build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: dashboard
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: dashboard/package-lock.json
+
+      - name: Install
+        run: npm ci
+
+      - name: Lint
+        run: npm run lint
+
+      # Sama dengan build Vercel: API lewat rewrite /api di origin yang sama.
+      - name: Build
+        run: npm run build
+        env:
+          VITE_API_URL: /api/v1

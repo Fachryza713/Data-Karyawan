@@ -3,7 +3,7 @@ import type { ConfigService } from '@nestjs/config';
 import type { Env } from '../../config/env.validation.js';
 import { StorageService } from './storage.service.js';
 
-const env: Record<string, string | undefined> = {
+const env: Record<string, unknown> = {
   S3_ENDPOINT: 'http://minio:9000',
   S3_PUBLIC_ENDPOINT: 'http://localhost:9000',
   S3_REGION: 'us-east-1',
@@ -12,7 +12,7 @@ const env: Record<string, string | undefined> = {
   S3_SECRET_KEY: 'minioadmin',
 };
 
-function createService(overrides: Record<string, string | undefined> = {}) {
+function createService(overrides: Record<string, unknown> = {}) {
   const values = { ...env, ...overrides };
   const config = { get: (key: string) => values[key] };
   return new StorageService(config as unknown as ConfigService<Env, true>);
@@ -112,6 +112,74 @@ describe('StorageService', () => {
       Body: body,
       ContentType: 'application/pdf',
       ContentLength: 4,
+    });
+  });
+
+  it('S3_FORCE_PATH_STYLE=false: URL virtual-hosted (bucket di subdomain), seperti Railway Buckets', async () => {
+    const service = createService({
+      S3_ENDPOINT: 'https://t3.storageapi.dev',
+      S3_PUBLIC_ENDPOINT: undefined,
+      S3_BUCKET: 'hris-files-abc123',
+      S3_FORCE_PATH_STYLE: false,
+    });
+
+    const upload = await service.createPresignedUpload(
+      'leave/e1/a',
+      'application/pdf',
+      1000,
+    );
+    expect(upload.url).toBe('https://hris-files-abc123.t3.storageapi.dev/');
+
+    const url = new URL(await service.createPresignedDownload('leave/e1/a'));
+    expect(url.host).toBe('hris-files-abc123.t3.storageapi.dev');
+    expect(url.pathname).toBe('/leave/e1/a');
+  });
+
+  it('listKeys membaca semua halaman ListObjectsV2', async () => {
+    const service = createService();
+    const send = jest
+      .fn<
+        (command: { input: { ContinuationToken?: string } }) => Promise<unknown>
+      >()
+      .mockResolvedValueOnce({
+        Contents: [{ Key: 'a' }, { Key: 'b' }],
+        IsTruncated: true,
+        NextContinuationToken: 't1',
+      })
+      .mockResolvedValueOnce({ Contents: [{ Key: 'c' }], IsTruncated: false });
+    (service as unknown as { client: { send: typeof send } }).client.send =
+      send;
+
+    await expect(service.listKeys()).resolves.toEqual(['a', 'b', 'c']);
+    expect(send).toHaveBeenCalledTimes(2);
+    expect(send.mock.calls[1][0].input).toMatchObject({
+      Bucket: 'hris-files',
+      ContinuationToken: 't1',
+    });
+  });
+
+  it('setCorsOrigins: satu aturan untuk origin frontend (GET/HEAD/POST)', async () => {
+    const service = createService();
+    const send = jest.fn(() => Promise.resolve({}));
+    (service as unknown as { client: { send: typeof send } }).client.send =
+      send;
+
+    await service.setCorsOrigins(['https://hris-demo.vercel.app']);
+
+    const [command] = send.mock.calls[0] as unknown as [{ input: unknown }];
+    expect(command.input).toEqual({
+      Bucket: 'hris-files',
+      CORSConfiguration: {
+        CORSRules: [
+          {
+            AllowedOrigins: ['https://hris-demo.vercel.app'],
+            AllowedMethods: ['GET', 'HEAD', 'POST'],
+            AllowedHeaders: ['*'],
+            ExposeHeaders: ['ETag'],
+            MaxAgeSeconds: 3000,
+          },
+        ],
+      },
     });
   });
 

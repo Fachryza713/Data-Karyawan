@@ -14,10 +14,15 @@
 // URL koneksi diambil dari DATABASE_URL lewat prisma.config.ts.
 
 generator client {
-  provider        = "prisma-client"
-  output          = "../src/generated/prisma"
-  moduleFormat    = "esm"
-  previewFeatures = ["postgresqlExtensions", "partialIndexes"]
+  provider            = "prisma-client"
+  output              = "../src/generated/prisma"
+  moduleFormat        = "esm"
+  // Import antar-file client hasil generate berakhiran .js (ESM nodenext).
+  // Tanpa ini Prisma menebak dari tsconfig.json; di Docker `prisma generate`
+  // jalan sebelum tsconfig disalin sehingga import berakhiran .ts dan
+  // `node dist/main.js` gagal di image prod.
+  importFileExtension = "js"
+  previewFeatures     = ["postgresqlExtensions", "partialIndexes"]
 }
 
 datasource db {

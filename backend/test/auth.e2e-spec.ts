@@ -132,6 +132,20 @@ describe('Auth (e2e)', () => {
     expect(findUser).not.toHaveBeenCalled();
   });
 
+  it('tanpa TRUST_PROXY, X-Forwarded-For diabaikan (klien tidak bisa memalsukan IP)', async () => {
+    const keyFor = async (forwardedFor: string) => {
+      throttleEval.mockClear();
+      await http()
+        .post('/api/v1/auth/login')
+        .set('X-Forwarded-For', forwardedFor)
+        .send({ email: 'hr@bluerose.test', password: '' })
+        .expect(400);
+      return throttleEval.mock.calls[0][2];
+    };
+
+    expect(await keyFor('198.51.100.7')).toBe(await keyFor('203.0.113.9'));
+  });
+
   it('forgot-password memakai throttler sendiri (3 per jam)', async () => {
     await http()
       .post('/api/v1/auth/forgot-password')

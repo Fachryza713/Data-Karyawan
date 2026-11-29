@@ -2,7 +2,11 @@
 
 # Multi-stage:
 #   dev   -> hot reload (dipakai docker-compose.yml, kode di-bind mount)
-#   prod  -> image ramping: hanya dist + dependency produksi, user non-root
+#   prod  -> image ramping: hanya dist + dependency produksi, user non-root.
+#            Satu image untuk tiga proses (lihat .railway/railway.ts):
+#              node dist/main.js               API (CMD default)
+#              node dist/worker.js             worker BullMQ
+#              node dist/demo/demo-cli.js ...  rilis dan reset data demo
 #
 # Build manual:
 #   docker build --target dev  -t hris-api:dev  backend
@@ -49,6 +53,11 @@ WORKDIR /app
 COPY --from=build --chown=node:node /app/package.json ./
 COPY --from=build --chown=node:node /app/node_modules ./node_modules
 COPY --from=build --chown=node:node /app/dist ./dist
+# Untuk `npm run release` (pre-deploy): prisma migrate deploy butuh skema,
+# folder migrasi, dan prisma.config.ts. Prisma CLI ikut dependency produksi.
+COPY --from=build --chown=node:node /app/prisma/schema.prisma ./prisma/schema.prisma
+COPY --from=build --chown=node:node /app/prisma/migrations ./prisma/migrations
+COPY --from=build --chown=node:node /app/prisma.config.ts ./
 USER node
 EXPOSE 3000
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \

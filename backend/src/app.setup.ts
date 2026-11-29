@@ -19,6 +19,13 @@ export { API_PREFIX };
 export function configureApp(app: NestExpressApplication): void {
   const config = app.get<ConfigService<Env, true>>(ConfigService);
 
+  // Di belakang proxy (Vercel rewrite + edge Railway), req.ip diambil dari
+  // X-Forwarded-For sebanyak TRUST_PROXY hop. 0 = alamat socket langsung.
+  const trustedProxies = config.get('TRUST_PROXY', { infer: true });
+  if (trustedProxies > 0) {
+    app.set('trust proxy', trustedProxies);
+  }
+
   // Paling awal: request id harus ada sebelum body parser, guard, atau
   // error apa pun terjadi.
   app.use(requestIdMiddleware);

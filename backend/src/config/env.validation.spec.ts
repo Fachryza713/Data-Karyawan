@@ -157,6 +157,80 @@ describe('validateEnv', () => {
     expect(env.ENABLE_QUEUE_DASHBOARD).toBe(true);
   });
 
+  it('Bull Board tidak bisa dinyalakan di production', () => {
+    expect(
+      captureError({
+        ...validEnv(),
+        NODE_ENV: 'production',
+        ENABLE_QUEUE_DASHBOARD: 'true',
+        QUEUE_DASHBOARD_USER: 'admin',
+        QUEUE_DASHBOARD_PASSWORD: 'rahasia-panjang-sekali',
+      }).message,
+    ).toContain('ENABLE_QUEUE_DASHBOARD: tidak boleh true di production');
+    expect(
+      validateEnv({ ...validEnv(), NODE_ENV: 'production' })
+        .ENABLE_QUEUE_DASHBOARD,
+    ).toBe(false);
+  });
+
+  it('default rilis: tanpa trust proxy, SMTP, path-style S3, tanpa CORS bucket, tanpa data demo', () => {
+    const env = validateEnv(validEnv());
+
+    expect(env.TRUST_PROXY).toBe(0);
+    expect(env.MAIL_TRANSPORT).toBe('smtp');
+    expect(env.S3_FORCE_PATH_STYLE).toBe(true);
+    expect(env.S3_MANAGE_CORS).toBe(false);
+    expect(env.SEED_DEMO).toBe(false);
+    expect(env.SEED_DEMO_PASSWORD).toBeUndefined();
+  });
+
+  it('nilai production: TRUST_PROXY, S3 virtual-hosted, CORS bucket, data demo', () => {
+    const env = validateEnv({
+      ...validEnv(),
+      TRUST_PROXY: '2',
+      S3_FORCE_PATH_STYLE: 'false',
+      S3_MANAGE_CORS: 'true',
+      SEED_DEMO: 'true',
+      SEED_DEMO_PASSWORD: 'Demo#Rahasia1',
+    });
+
+    expect(env.TRUST_PROXY).toBe(2);
+    expect(env.S3_FORCE_PATH_STYLE).toBe(false);
+    expect(env.S3_MANAGE_CORS).toBe(true);
+    expect(env.SEED_DEMO).toBe(true);
+    expect(env.SEED_DEMO_PASSWORD).toBe('Demo#Rahasia1');
+  });
+
+  it.each([
+    ['TRUST_PROXY', '-1', 'harus di antara 0 dan 10'],
+    ['TRUST_PROXY', '1.5', 'harus bilangan bulat'],
+    ['MAIL_TRANSPORT', 'sendgrid', 'harus smtp atau log'],
+    ['SEED_DEMO', 'ya', 'harus true atau false'],
+    ['SEED_DEMO_PASSWORD', 'pendek', 'minimal 8 karakter'],
+  ])('menolak %s = %s', (key, value, expected) => {
+    expect(captureError({ ...validEnv(), [key]: value }).message).toContain(
+      `${key}: ${expected}`,
+    );
+  });
+
+  it('MAIL_TRANSPORT=log tidak butuh SMTP_HOST/SMTP_PORT; smtp mewajibkannya', () => {
+    const config = validEnv();
+    delete config.SMTP_HOST;
+    delete config.SMTP_PORT;
+
+    expect(
+      validateEnv({ ...config, MAIL_TRANSPORT: 'log' }).MAIL_TRANSPORT,
+    ).toBe('log');
+
+    const error = captureError(config);
+    expect(error.message).toContain(
+      'SMTP_HOST: wajib diisi jika MAIL_TRANSPORT=smtp',
+    );
+    expect(error.message).toContain(
+      'SMTP_PORT: wajib diisi jika MAIL_TRANSPORT=smtp',
+    );
+  });
+
   it('ENABLE_QUEUE_DASHBOARD bukan boolean ditolak', () => {
     expect(
       captureError({ ...validEnv(), ENABLE_QUEUE_DASHBOARD: 'mungkin' })
