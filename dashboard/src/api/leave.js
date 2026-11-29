@@ -15,3 +15,15 @@ export const cancelLeaveRequest = (id) => api.post(`/leave-requests/me/${id}/can
 
 /** Link presigned lampiran pengajuan saya (5 menit): { url, expiresAt }. */
 export const getLeaveAttachmentLink = (id) => api.get(`/leave-requests/me/${id}/attachment`);
+
+/* ── HR: persetujuan ── */
+
+/** Semua karyawan, urut tanggal mulai. { data, meta }; query: page, limit, status, kind, departmentId, from, to. */
+export const getLeaveRequests = (query) => api.get('/leave-requests', { query });
+
+/** Detail + lampiran (presigned 5 menit) + saldo cuti karyawan. */
+export const getLeaveRequest = (id) => api.get(`/leave-requests/${id}`);
+
+/** 409 = sudah diproses atau saldo cuti tidak cukup; 403 = pengajuan milik sendiri. */
+export const approveLeaveRequest = (id, note) => api.post(`/leave-requests/${id}/approve`, note ? { note } : {});
+export const rejectLeaveRequest = (id, note) => api.post(`/leave-requests/${id}/reject`, { note });

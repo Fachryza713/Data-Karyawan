@@ -1,16 +1,46 @@
 import React, { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { ArrowLeft, Pencil, Plus, Check, X, Loader2 } from 'lucide-react';
-import { PageHeader, Card, CardHeader, Button, IconButton, Badge, useToast, inputCls, cx } from '../ui';
-import { supabase } from '../../lib/supabase';
-import { useMasterData } from '../../lib/hr';
+import { ArrowLeft, Pencil, Plus, Check, X, Loader2, Trash2 } from 'lucide-react';
+import { PageHeader, Card, CardHeader, Button, IconButton, Badge, Modal, useToast, inputCls, cx } from '../ui';
+import { errorMessage } from '../../api/client';
+import { useMasterData, useOrganizationActions } from '../../lib/hr';
 
-const errorMessage = (error) =>
-  error.code === '23505' ? 'Nama sudah dipakai.' : error.code === '23514' ? 'Nama tidak boleh kosong.' : 'Gagal menyimpan. Coba lagi.';
+/* Konfirmasi hapus satu divisi/jabatan yang belum dipakai. */
+function DeleteModal({ name, onConfirm, onClose }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState(null);
+  const confirm = async () => {
+    setBusy(true);
+    setError(null);
+    const err = await onConfirm();
+    setBusy(false);
+    if (err) setError(err);
+    else onClose();
+  };
+  return (
+    <Modal
+      size="sm"
+      title={`Hapus ${name}?`}
+      onClose={busy ? () => {} : onClose}
+      footer={
+        <>
+          <Button variant="ghost" onClick={onClose} disabled={busy}>Batal</Button>
+          <Button variant="danger" onClick={confirm} disabled={busy} aria-busy={busy || undefined}>
+            {busy ? <Loader2 size={16} className="animate-spin" aria-hidden="true" /> : <Trash2 size={16} aria-hidden="true" />} Hapus
+          </Button>
+        </>
+      }
+    >
+      <p className="text-sm text-muted">Tindakan ini tidak dapat dibatalkan.</p>
+      {error && <p className="mt-3 text-[13px] text-danger" role="alert">{error}</p>}
+    </Modal>
+  );
+}
 
-/* Satu baris yang bisa diubah namanya di tempat. */
-function EditableRow({ name, meta, onSave }) {
+/* Satu baris yang bisa diubah namanya di tempat. Hapus hanya untuk data yang belum dipakai (`blockedReason` kosong). */
+function EditableRow({ name, meta, onSave, onDelete, blockedReason }) {
   const [editing, setEditing] = useState(false);
+  const [deleting, setDeleting] = useState(false);
   const [value, setValue] = useState(name);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState(null);
@@ -34,6 +64,18 @@ function EditableRow({ name, meta, onSave }) {
         <IconButton label={`Ubah nama ${name}`} className="h-8 w-8" onClick={() => { setValue(name); setError(null); setEditing(true); }}>
           <Pencil size={14} />
         </IconButton>
+        {onDelete && (
+          <IconButton
+            label={`Hapus ${name}`}
+            title={blockedReason ?? `Hapus ${name}`}
+            disabled={!!blockedReason}
+            className="h-8 w-8 hover:bg-danger-soft hover:text-danger disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent disabled:hover:text-muted"
+            onClick={() => setDeleting(true)}
+          >
+            <Trash2 size={14} />
+          </IconButton>
+        )}
+        {deleting && <DeleteModal name={name} onConfirm={onDelete} onClose={() => setDeleting(false)} />}
       </li>
     );
   }
@@ -105,17 +147,22 @@ function AddForm({ placeholder, onAdd, extra, disabled }) {
 export default function MasterDataPage() {
   const navigate = useNavigate();
   const { divisions, positions, loading, error, reload } = useMasterData();
+  const actions = useOrganizationActions();
   const [toast, toastNode] = useToast();
   const [divisionFilter, setDivisionFilter] = useState('');
   const [newPositionDivision, setNewPositionDivision] = useState('');
 
-  const run = async (promise, okMessage) => {
-    const { error: err } = await promise;
-    if (err) return errorMessage(err);
+  /** Jalankan aksi; mengembalikan pesan error untuk ditampilkan di baris/form, atau null. */
+  const run = async (action, okMessage) => {
+    try {
+      await action();
+    } catch (err) {
+      return errorMessage(err, 'Gagal menyimpan. Coba lagi.');
+    }
     toast(okMessage);
-    await reload();
     return null;
   };
+  const usedText = (n, what) => (n > 0 ? `Masih dipakai ${n} ${what}` : null);
 
   const shownPositions = divisionFilter ? positions.filter((p) => p.division_id === divisionFilter) : positions;
   const divisionName = Object.fromEntries(divisions.map((d) => [d.id, d.name]));
@@ -150,13 +197,15 @@ export default function MasterDataPage() {
                   key={d.id}
                   name={d.name}
                   meta={<Badge className="num">{countByDivision[d.id] ?? 0} jabatan</Badge>}
-                  onSave={(name) => run(supabase.from('divisions').update({ name }).eq('id', d.id), 'Nama divisi diperbarui.')}
+                  onSave={(name) => run(() => actions.renameDivision(d.id, name), 'Nama divisi diperbarui.')}
+                  onDelete={() => run(() => actions.deleteDivision(d.id), 'Divisi dihapus.')}
+                  blockedReason={usedText(d.employee_count, 'karyawan') ?? usedText(countByDivision[d.id] ?? 0, 'jabatan')}
                 />
               ))}
             </ul>
             <AddForm
               placeholder="Nama divisi baru"
-              onAdd={(name) => run(supabase.from('divisions').insert({ name }), 'Divisi ditambahkan.')}
+              onAdd={(name) => run(() => actions.createDivision(name), 'Divisi ditambahkan.')}
             />
           </Card>
 
@@ -180,7 +229,9 @@ export default function MasterDataPage() {
                   key={p.id}
                   name={p.name}
                   meta={!divisionFilter && <span className="hidden truncate text-xs text-faint sm:inline">{divisionName[p.division_id]}</span>}
-                  onSave={(name) => run(supabase.from('positions').update({ name }).eq('id', p.id), 'Nama jabatan diperbarui.')}
+                  onSave={(name) => run(() => actions.renamePosition(p.id, name), 'Nama jabatan diperbarui.')}
+                  onDelete={() => run(() => actions.deletePosition(p.id), 'Jabatan dihapus.')}
+                  blockedReason={usedText(p.employee_count, 'karyawan')}
                 />
               ))}
             </ul>
@@ -196,7 +247,7 @@ export default function MasterDataPage() {
                   </select>
                 </>
               }
-              onAdd={(name) => run(supabase.from('positions').insert({ name, division_id: targetDivision }), 'Jabatan ditambahkan.')}
+              onAdd={(name) => run(() => actions.createPosition(name, targetDivision), 'Jabatan ditambahkan.')}
             />
           </Card>
         </div>

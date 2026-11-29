@@ -3,19 +3,27 @@ import { useNavigate } from 'react-router-dom';
 import { ArrowLeft, Loader2 } from 'lucide-react';
 import { PageHeader, Card, Button, useToast } from '../ui';
 import { FormNotice } from '../LoginPage';
-import { checkUnique, invokeHrFunction, suggestNip, useMasterData } from '../../lib/hr';
+import { errorMessage } from '../../api/client';
+import { checkUnique, identityConflict, suggestNip, useCreateEmployee, useMasterData } from '../../lib/hr';
 import {
   EmployeeFields, SalaryFields, emptyEmployee, emptySalary, focusFirstError, validateEmployee, validateSalary,
 } from './EmployeeFields';
 
+/** Pesan setelah karyawan dibuat: status undangan + bagian yang gagal disimpan (jika ada). */
+function createdToast({ email, invitationSent, incomplete }) {
+  const invite = invitationSent ? `Undangan dikirim ke ${email}.` : 'Email undangan gagal dikirim.';
+  if (incomplete.length === 0) return { text: `Karyawan ditambahkan. ${invite}`, type: 'success' };
+  return { text: `Karyawan ditambahkan, tetapi ${incomplete.join(' dan ')} gagal disimpan. Lengkapi di halaman ini. ${invite}`, type: 'error' };
+}
+
 export default function EmployeeCreatePage() {
   const navigate = useNavigate();
   const master = useMasterData();
+  const create = useCreateEmployee();
   const [toast, toastNode] = useToast();
   const [values, setValues] = useState({ ...emptyEmployee, ...emptySalary });
   const [errors, setErrors] = useState({});
   const [serverError, setServerError] = useState(null);
-  const [sendInvite, setSendInvite] = useState(true);
   const [saving, setSaving] = useState(false);
   const [suggesting, setSuggesting] = useState(false);
 
@@ -53,22 +61,16 @@ export default function EmployeeCreatePage() {
 
     setSaving(true);
     try {
-      const res = await invokeHrFunction('invite-employee', {
-        ...values,
-        nip,
-        email,
-        full_name: values.full_name.trim(),
-        base_salary: Number(values.base_salary),
-        fixed_allowance: Number(values.fixed_allowance || 0),
-        send_invite: sendInvite,
-        redirect_to: `${window.location.origin}/update-password`,
-      });
-      navigate(`/hr/karyawan/${res.id}`, {
-        state: { toast: sendInvite ? `Karyawan ditambahkan. Undangan dikirim ke ${email}.` : 'Karyawan ditambahkan tanpa email undangan.' },
-      });
+      const res = await create.mutateAsync(values);
+      navigate(`/hr/karyawan/${res.id}`, { state: { toast: createdToast(res) } });
     } catch (err) {
-      if (err.field) setErrors((e) => ({ ...e, [err.field]: err.message }));
-      else setServerError(err.message);
+      const conflict = identityConflict(err);
+      if (conflict) {
+        setErrors((e) => ({ ...e, ...conflict }));
+        focusFirstError(conflict);
+      } else {
+        setServerError(errorMessage(err, 'Karyawan gagal disimpan. Coba lagi.'));
+      }
       setSaving(false);
     }
   };
@@ -99,18 +101,11 @@ export default function EmployeeCreatePage() {
           <SalaryFields values={values} set={set} errors={errors} />
 
           <div className="flex flex-col gap-4 border-t border-line px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
-            <label className="flex cursor-pointer items-start gap-2.5 text-sm">
-              <input
-                type="checkbox"
-                checked={sendInvite}
-                onChange={(e) => setSendInvite(e.target.checked)}
-                className="mt-0.5 h-4 w-4 rounded border-line-strong accent-[var(--accent)]"
-              />
-              <span>
-                Kirim email undangan
-                <span className="block text-xs text-faint">Matikan untuk email demo (.test) yang tidak bisa menerima email.</span>
-              </span>
-            </label>
+            {/* API selalu mengirim undangan; opsi lewati undangan belum ada (sendInvite). */}
+            <p className="text-sm">
+              Email undangan dikirim otomatis
+              <span className="block text-xs text-faint">Karyawan membuat kata sandi lewat link di email tersebut.</span>
+            </p>
             <div className="flex gap-2">
               <Button variant="secondary" onClick={() => navigate('/hr/karyawan')} disabled={saving}>Batal</Button>
               <Button type="submit" disabled={saving || master.loading} aria-busy={saving || undefined}>

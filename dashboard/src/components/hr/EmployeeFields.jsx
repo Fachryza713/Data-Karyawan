@@ -239,16 +239,12 @@ export function SalaryFields({ values: v, set, errors: e, withEffectiveFrom = fa
         <input id="f-tk" inputMode="numeric" value={v.bpjs_tk_no} onChange={(x) => set('bpjs_tk_no', digitsOnly(x.target.value, 11))} aria-invalid={!!e.bpjs_tk_no || undefined} className={inp(e.bpjs_tk_no, 'num')} />
         <FieldError>{e.bpjs_tk_no}</FieldError>
       </Field>
+      {/* API struktur gaji belum punya field catatan, jadi hanya tanggal berlaku. */}
       {withEffectiveFrom && (
-        <>
-          <Field label="Berlaku mulai" required htmlFor="f-eff">
-            <input id="f-eff" type="date" value={v.effective_from} onChange={(x) => set('effective_from', x.target.value)} aria-invalid={!!e.effective_from || undefined} className={inp(e.effective_from)} />
-            <FieldError>{e.effective_from}</FieldError>
-          </Field>
-          <Field label="Catatan" htmlFor="f-note">
-            <input id="f-note" value={v.note ?? ''} onChange={(x) => set('note', x.target.value)} placeholder="Contoh: Kenaikan tahunan" className={inputCls} />
-          </Field>
-        </>
+        <Field label="Berlaku mulai" required htmlFor="f-eff">
+          <input id="f-eff" type="date" value={v.effective_from} onChange={(x) => set('effective_from', x.target.value)} aria-invalid={!!e.effective_from || undefined} className={inp(e.effective_from)} />
+          <FieldError>{e.effective_from}</FieldError>
+        </Field>
       )}
     </>
   );

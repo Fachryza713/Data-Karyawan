@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   Building2, Clock, CalendarDays, Plus, Pencil, Trash2, Loader2, MapPin, LocateFixed, ExternalLink, ChevronLeft, ChevronRight,
@@ -6,8 +6,9 @@ import {
 } from 'lucide-react';
 import { PageHeader, Card, CardHeader, Button, IconButton, Badge, Field, Modal, useToast, inputCls, cx } from '../ui';
 import { FieldError } from '../LoginPage';
-import { supabase } from '../../lib/supabase';
+import { isApiError, errorMessage as apiErrorMessage } from '../../api/client';
 import { formatDate } from '../../lib/hr';
+import { useHolidayList, useOffices, useSettingsActions, useShifts } from '../../lib/hrSettings';
 import {
   CONTACT_KEYS, HOURS_MAX, useCompanySetting, saveCompanySetting, validateContact, normalizeWhatsapp,
   formatWhatsapp, whatsappHref, WHATSAPP_RE,
@@ -17,20 +18,17 @@ const TABS = [
   { id: 'kantor', label: 'Kantor', icon: Building2 },
   { id: 'shift', label: 'Shift', icon: Clock },
   { id: 'libur', label: 'Hari libur', icon: CalendarDays },
-  { id: 'kontak', label: 'Kontak HR', icon: Headset },
+  { id: 'kontak', label: 'Kontak', icon: Headset },
 ];
 
 const MIN_RADIUS = 25;
 const DEFAULT_RADIUS = 100;
 
-/** Pesan error Supabase yang aman ditampilkan. Error dari RPC sudah berbahasa Indonesia. */
-function errorMessage(error, duplicateMsg = 'Nama sudah dipakai.') {
-  if (!error) return null;
-  if (error.code === '23505') return duplicateMsg;
-  if (error.code === '23514') return 'Data tidak valid. Periksa kembali isian.';
-  if (['23503', '42501', 'P0002'].includes(error.code) && error.message) return error.message;
-  return 'Gagal menyimpan. Coba lagi.';
-}
+/** Pesan error API yang aman ditampilkan (pesan 4xx dari server sudah Bahasa Indonesia). */
+const errorMessage = (error, fallback = 'Gagal menyimpan. Coba lagi.') => (error ? apiErrorMessage(error, fallback) : null);
+
+/** 409 dari server (nama/tanggal sudah dipakai, atau masih dipakai karyawan). */
+const isConflict = (error) => isApiError(error) && error.status === 409;
 
 const mapsUrl = (lat, lng) => `https://www.google.com/maps?q=${lat},${lng}`;
 const hhmm = (t) => (t ? String(t).slice(0, 5) : '');
@@ -121,40 +119,14 @@ function RowActions({ name, onEdit, onDelete }) {
   );
 }
 
-/** Jumlah karyawan per kantor dan per shift (HR boleh membaca semua profiles). */
-function useUsage() {
-  const [usage, setUsage] = useState({ office: {}, shift: {} });
-  const load = useCallback(async () => {
-    const { data, error } = await supabase.from('profiles').select('office_id, shift_id');
-    if (error) return;
-    const office = {};
-    const shift = {};
-    data.forEach((p) => {
-      if (p.office_id) office[p.office_id] = (office[p.office_id] ?? 0) + 1;
-      if (p.shift_id) shift[p.shift_id] = (shift[p.shift_id] ?? 0) + 1;
-    });
-    setUsage({ office, shift });
-  }, []);
-  useEffect(() => { load(); }, [load]);
-  return [usage, load];
-}
-
-/** Muat satu tabel master. */
-function useTable(table, select, order) {
-  const [state, setState] = useState({ loading: true, error: null, rows: [] });
-  const load = useCallback(async () => {
-    setState((s) => ({ ...s, loading: true, error: null }));
-    const { data, error } = await supabase.from(table).select(select).order(order);
-    setState({ loading: false, error, rows: data ?? [] });
-  }, [table, select, order]);
-  useEffect(() => { load(); }, [load]);
-  return { ...state, reload: load };
-}
+/** Jumlah karyawan per baris (employee_count dari server) sebagai peta id -> jumlah. */
+const usageOf = (rows) => Object.fromEntries(rows.map((r) => [r.id, r.employee_count ?? 0]));
 
 /* ── Kantor ── */
 const emptyOffice = { name: '', latitude: '', longitude: '', radius_m: String(DEFAULT_RADIUS) };
 
 function OfficeForm({ office, onClose, onSaved }) {
+  const { saveOffice } = useSettingsActions();
   const [values, setValues] = useState(() =>
     office
       ? { name: office.name, latitude: String(office.latitude), longitude: String(office.longitude), radius_m: String(office.radius_m) }
@@ -218,15 +190,15 @@ function OfficeForm({ office, onClose, onSaved }) {
       longitude: Number(values.longitude),
       radius_m: Number(values.radius_m),
     };
-    const { error } = office
-      ? await supabase.from('offices').update(row).eq('id', office.id)
-      : await supabase.from('offices').insert(row);
-    setSaving(false);
-    if (error) {
-      if (error.code === '23505') setErrors({ name: 'Nama kantor sudah dipakai.' });
+    try {
+      await saveOffice(office?.id, row);
+    } catch (error) {
+      setSaving(false);
+      if (isConflict(error)) setErrors({ name: error.message });
       else setErrors({ form: errorMessage(error) });
       return;
     }
+    setSaving(false);
     onSaved(office ? 'Kantor diperbarui.' : 'Kantor ditambahkan.');
   };
 
@@ -314,20 +286,23 @@ function OfficeForm({ office, onClose, onSaved }) {
   );
 }
 
-function OfficesTab({ usage, reloadUsage, toast }) {
-  const { rows, loading, error, reload } = useTable('offices', 'id, name, latitude, longitude, radius_m', 'name');
+function OfficesTab({ toast }) {
+  const { rows, loading, error, reload } = useOffices();
+  const { deleteOffice } = useSettingsActions();
+  const usage = useMemo(() => ({ office: usageOf(rows) }), [rows]);
   const [editing, setEditing] = useState(null); // null | 'new' | row
   const [deleting, setDeleting] = useState(null);
 
   const remove = async (office) => {
-    const { error: err } = await supabase.rpc('hr_delete_office', { p_id: office.id });
-    if (err) {
-      toast(errorMessage(err), 'error');
-      reloadUsage();
+    try {
+      await deleteOffice(office.id);
+    } catch (err) {
+      // 409: masih dipakai karyawan (pesan server menyebut jumlahnya).
+      toast(errorMessage(err, 'Gagal menghapus. Coba lagi.'), 'error');
+      reload();
       return false;
     }
     toast('Kantor dihapus.');
-    reload();
     return true;
   };
 
@@ -372,7 +347,7 @@ function OfficesTab({ usage, reloadUsage, toast }) {
         <OfficeForm
           office={editing === 'new' ? null : editing}
           onClose={() => setEditing(null)}
-          onSaved={(msg) => { setEditing(null); toast(msg); reload(); }}
+          onSaved={(msg) => { setEditing(null); toast(msg); }}
         />
       )}
       {deleting && (
@@ -393,6 +368,7 @@ function OfficesTab({ usage, reloadUsage, toast }) {
 const emptyShift = { name: '', start_time: '08:30', end_time: '17:30', late_tolerance_min: '15' };
 
 function ShiftForm({ shift, onClose, onSaved }) {
+  const { saveShift } = useSettingsActions();
   const [values, setValues] = useState(() =>
     shift
       ? { name: shift.name, start_time: hhmm(shift.start_time), end_time: hhmm(shift.end_time), late_tolerance_min: String(shift.late_tolerance_min) }
@@ -428,15 +404,15 @@ function ShiftForm({ shift, onClose, onSaved }) {
       end_time: values.end_time,
       late_tolerance_min: Number(values.late_tolerance_min),
     };
-    const { error } = shift
-      ? await supabase.from('shifts').update(row).eq('id', shift.id)
-      : await supabase.from('shifts').insert(row);
-    setSaving(false);
-    if (error) {
-      if (error.code === '23505') setErrors({ name: 'Nama shift sudah dipakai.' });
+    try {
+      await saveShift(shift?.id, row);
+    } catch (error) {
+      setSaving(false);
+      if (isConflict(error)) setErrors({ name: error.message });
       else setErrors({ form: errorMessage(error) });
       return;
     }
+    setSaving(false);
     onSaved(shift ? 'Shift diperbarui.' : 'Shift ditambahkan.');
   };
 
@@ -501,20 +477,22 @@ function ShiftForm({ shift, onClose, onSaved }) {
   );
 }
 
-function ShiftsTab({ usage, reloadUsage, toast }) {
-  const { rows, loading, error, reload } = useTable('shifts', 'id, name, start_time, end_time, late_tolerance_min', 'start_time');
+function ShiftsTab({ toast }) {
+  const { rows, loading, error, reload } = useShifts();
+  const { deleteShift } = useSettingsActions();
+  const usage = useMemo(() => ({ shift: usageOf(rows) }), [rows]);
   const [editing, setEditing] = useState(null);
   const [deleting, setDeleting] = useState(null);
 
   const remove = async (shift) => {
-    const { error: err } = await supabase.rpc('hr_delete_shift', { p_id: shift.id });
-    if (err) {
-      toast(errorMessage(err), 'error');
-      reloadUsage();
+    try {
+      await deleteShift(shift.id);
+    } catch (err) {
+      toast(errorMessage(err, 'Gagal menghapus. Coba lagi.'), 'error');
+      reload();
       return false;
     }
     toast('Shift dihapus.');
-    reload();
     return true;
   };
 
@@ -552,7 +530,7 @@ function ShiftsTab({ usage, reloadUsage, toast }) {
         <ShiftForm
           shift={editing === 'new' ? null : editing}
           onClose={() => setEditing(null)}
-          onSaved={(msg) => { setEditing(null); toast(msg); reload(); }}
+          onSaved={(msg) => { setEditing(null); toast(msg); }}
         />
       )}
       {deleting && (
@@ -576,24 +554,13 @@ const isWeekend = (d) => [0, 6].includes(new Date(`${d}T00:00:00`).getDay());
 
 function HolidaysTab({ toast }) {
   const [year, setYear] = useState(() => Number(new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Jakarta', year: 'numeric' }).format(new Date())));
-  const [state, setState] = useState({ loading: true, error: null, rows: [] });
+  const { rows, loading, error, reload: load } = useHolidayList(year);
+  const actions = useSettingsActions();
   const [date, setDate] = useState('');
   const [name, setName] = useState('');
   const [errors, setErrors] = useState({});
   const [saving, setSaving] = useState(false);
   const [deleting, setDeleting] = useState(null);
-
-  const load = useCallback(async () => {
-    setState((s) => ({ ...s, loading: true, error: null }));
-    const { data, error } = await supabase
-      .from('holidays')
-      .select('id, date, name')
-      .gte('date', `${year}-01-01`)
-      .lte('date', `${year}-12-31`)
-      .order('date');
-    setState({ loading: false, error, rows: data ?? [] });
-  }, [year]);
-  useEffect(() => { load(); }, [load]);
 
   const add = async (ev) => {
     ev.preventDefault();
@@ -603,33 +570,32 @@ function HolidaysTab({ toast }) {
     setErrors(e);
     if (Object.values(e).some(Boolean)) return;
     setSaving(true);
-    const { error } = await supabase.from('holidays').insert({ date, name: name.trim() });
-    setSaving(false);
-    if (error) {
-      if (error.code === '23505') setErrors({ date: 'Tanggal ini sudah terdaftar sebagai hari libur.' });
+    try {
+      await actions.addHoliday(date, name.trim());
+    } catch (error) {
+      setSaving(false);
+      if (isConflict(error)) setErrors({ date: 'Tanggal ini sudah terdaftar sebagai hari libur.' });
       else setErrors({ form: errorMessage(error) });
       return;
     }
+    setSaving(false);
     toast('Hari libur ditambahkan.');
     setDate('');
     setName('');
     const addedYear = Number(date.slice(0, 4));
     if (addedYear !== year) setYear(addedYear);
-    else load();
   };
 
   const remove = async (h) => {
-    const { error } = await supabase.rpc('hr_delete_holiday', { p_id: h.id });
-    if (error) {
+    try {
+      await actions.deleteHoliday(h.id);
+    } catch (error) {
       toast(errorMessage(error, 'Gagal menghapus. Coba lagi.'), 'error');
       return false;
     }
     toast('Hari libur dihapus.');
-    load();
     return true;
   };
-
-  const { rows, loading, error } = state;
 
   return (
     <Card>
@@ -705,14 +671,44 @@ function HolidaysTab({ toast }) {
   );
 }
 
-/* ── Kontak HR: company_settings key hr_contact, tampil di halaman Bantuan karyawan ── */
+/* ── Kontak bantuan: HR (Bantuan karyawan) dan admin sistem (Bantuan HR) ── */
 const contactFromValue = (v) => ({ email: v?.email ?? '', whatsapp: v?.whatsapp ?? '', hours: v?.hours ?? '' });
 const updatedFmt = new Intl.DateTimeFormat('id-ID', {
   timeZone: 'Asia/Jakarta', day: 'numeric', month: 'long', year: 'numeric', hour: '2-digit', minute: '2-digit',
 });
 
+const CONTACT_COPY = {
+  [CONTACT_KEYS.hr]: {
+    title: 'Kontak HR',
+    description: 'Tampil di halaman Bantuan karyawan sebagai tombol email dan WhatsApp.',
+    emailLabel: 'Email HR',
+    emailPlaceholder: 'hr@perusahaan.co.id',
+    notSet: 'Kontak HR belum diatur. Karyawan belum melihat tombol kontak di halaman Bantuan.',
+    saved: 'Kontak HR disimpan.',
+  },
+  [CONTACT_KEYS.admin]: {
+    title: 'Kontak admin sistem',
+    description: 'Tampil di halaman Bantuan HR untuk kendala teknis aplikasi.',
+    emailLabel: 'Email admin',
+    emailPlaceholder: 'it@perusahaan.co.id',
+    notSet: 'Kontak admin belum diatur. HR belum melihat tombol kontak admin di halaman Bantuan.',
+    saved: 'Kontak admin disimpan.',
+  },
+};
+
 function ContactTab({ toast }) {
-  const { loading, error, value, updatedAt, reload } = useCompanySetting(CONTACT_KEYS.hr);
+  return (
+    <div className="space-y-5">
+      <ContactCard settingKey={CONTACT_KEYS.hr} toast={toast} />
+      <ContactCard settingKey={CONTACT_KEYS.admin} toast={toast} />
+    </div>
+  );
+}
+
+function ContactCard({ settingKey, toast }) {
+  const copy = CONTACT_COPY[settingKey];
+  const idp = settingKey === CONTACT_KEYS.hr ? 'contact' : 'admin-contact';
+  const { loading, error, value, updatedAt, reload } = useCompanySetting(settingKey);
   const [initial, setInitial] = useState(null);
   const [values, setValues] = useState(null);
   const [loadedVersion, setLoadedVersion] = useState(null);
@@ -751,13 +747,13 @@ function ContactTab({ toast }) {
       whatsapp: normalizeWhatsapp(values.whatsapp),
       hours: values.hours.trim(),
     };
-    const err = await saveCompanySetting(CONTACT_KEYS.hr, next);
+    const err = await saveCompanySetting(settingKey, next);
     setSaving(false);
     if (err) {
-      setErrors({ form: err.code === '42501' ? 'Hanya HR yang dapat mengubah kontak.' : errorMessage(err) });
+      setErrors({ form: err.status === 403 ? 'Hanya HR yang dapat mengubah kontak.' : errorMessage(err) });
       return;
     }
-    toast('Kontak HR disimpan.');
+    toast(copy.saved);
     reload();
   };
 
@@ -769,31 +765,26 @@ function ContactTab({ toast }) {
 
   return (
     <Card as="form" onSubmit={submit} noValidate>
-      <CardHeader
-        title="Kontak HR"
-        description="Tampil di halaman Bantuan karyawan sebagai tombol email dan WhatsApp."
-      />
+      <CardHeader title={copy.title} description={copy.description} />
       <div className="space-y-4 p-5">
         {errors.form && <p className="rounded-lg bg-danger-soft px-3 py-2 text-[13px] text-danger" role="alert">{errors.form}</p>}
         {!value && (
-          <p className="rounded-lg bg-warning-soft px-3 py-2 text-[13px] text-warning">
-            Kontak HR belum diatur. Karyawan belum melihat tombol kontak di halaman Bantuan.
-          </p>
+          <p className="rounded-lg bg-warning-soft px-3 py-2 text-[13px] text-warning">{copy.notSet}</p>
         )}
         <div className="grid gap-4 sm:grid-cols-2">
-          <Field label="Email HR" required htmlFor="contact-email" hint="Tombol Email membuka aplikasi email dengan subjek berisi nama karyawan.">
+          <Field label={copy.emailLabel} required htmlFor={`${idp}-email`} hint="Tombol Email membuka aplikasi email dengan subjek berisi nama pengirim.">
             <input
-              id="contact-email" type="email" autoComplete="off" maxLength={254} value={values.email}
+              id={`${idp}-email`} type="email" autoComplete="off" maxLength={254} value={values.email}
               onChange={(e) => set('email', e.target.value)}
-              placeholder="hr@perusahaan.co.id"
+              placeholder={copy.emailPlaceholder}
               aria-invalid={!!errors.email || undefined}
               className={cx(inputCls, errors.email && 'border-danger')}
             />
             <FieldError>{errors.email}</FieldError>
           </Field>
-          <Field label="Nomor WhatsApp" required htmlFor="contact-wa" hint="Format 62…, tanpa + dan spasi. Ketikan 0812… atau +62 812… diubah otomatis.">
+          <Field label="Nomor WhatsApp" required htmlFor={`${idp}-wa`} hint="Format 62…, tanpa + dan spasi. Ketikan 0812… atau +62 812… diubah otomatis.">
             <input
-              id="contact-wa" type="tel" inputMode="tel" autoComplete="off" maxLength={20} value={values.whatsapp}
+              id={`${idp}-wa`} type="tel" inputMode="tel" autoComplete="off" maxLength={20} value={values.whatsapp}
               onChange={(e) => set('whatsapp', e.target.value)}
               onBlur={() => { if (values.whatsapp) set('whatsapp', normalizeWhatsapp(values.whatsapp)); }}
               placeholder="6281234567890"
@@ -811,9 +802,9 @@ function ContactTab({ toast }) {
             )}
           </Field>
         </div>
-        <Field label="Jam layanan" required htmlFor="contact-hours" aside={`${values.hours.length}/${HOURS_MAX}`}>
+        <Field label="Jam layanan" required htmlFor={`${idp}-hours`} aside={`${values.hours.length}/${HOURS_MAX}`}>
           <input
-            id="contact-hours" maxLength={HOURS_MAX} value={values.hours}
+            id={`${idp}-hours`} maxLength={HOURS_MAX} value={values.hours}
             onChange={(e) => set('hours', e.target.value)}
             placeholder="Senin-Jumat 08:30-17:30 WIB"
             aria-invalid={!!errors.hours || undefined}
@@ -844,21 +835,17 @@ function ContactTab({ toast }) {
 export default function SettingsPage({ tab }) {
   const navigate = useNavigate();
   const active = TABS.some((t) => t.id === tab) ? tab : 'kantor';
-  const [usage, reloadUsage] = useUsage();
   const [toast, toastNode] = useToast();
 
-  // Hitung ulang pemakaian setiap pindah tab, supaya angka karyawan tidak basi.
-  useEffect(() => { reloadUsage(); }, [active, reloadUsage]);
-
-  const props = { usage, reloadUsage, toast };
-  const panel = active === 'shift' ? <ShiftsTab {...props} />
+  // Jumlah karyawan per kantor/shift ikut di response daftar (employeeCount); data basi dimuat ulang saat tab dibuka.
+  const panel = active === 'shift' ? <ShiftsTab toast={toast} />
     : active === 'libur' ? <HolidaysTab toast={toast} />
     : active === 'kontak' ? <ContactTab toast={toast} />
-    : <OfficesTab {...props} />;
+    : <OfficesTab toast={toast} />;
 
   return (
     <>
-      <PageHeader title="Pengaturan" description="Lokasi kantor, jam kerja, dan hari libur untuk presensi, serta kontak HR di halaman Bantuan." />
+      <PageHeader title="Pengaturan" description="Lokasi kantor, jam kerja, dan hari libur untuk presensi, serta kontak HR dan admin di halaman Bantuan." />
 
       <div role="tablist" aria-label="Pengaturan" className="mb-5 flex gap-1 overflow-x-auto border-b border-line">
         {TABS.map((t) => {
