@@ -54,6 +54,7 @@ export const STATUS_LABELS: Record<LeaveRequestStatus, string> = {
 
 export const LeaveMessages = {
   notFound: 'Pengajuan tidak ditemukan',
+  noAttachment: 'Pengajuan ini tidak punya lampiran',
   leaveTypeNotFound: 'Jenis cuti tidak ditemukan',
   leaveTypeRequired: 'leaveTypeId wajib diisi untuk kind LEAVE',
   leaveTypeOnlyForLeave: 'leaveTypeId hanya untuk kind LEAVE',

@@ -36,6 +36,7 @@ import type {
   HrLeaveRequestPageDto,
   LeaveRequestDetailResponseDto,
 } from './dto/leave-response.dto.js';
+import { presignAttachment } from './attachment-link.js';
 import { LeaveBalanceService } from './leave-balance.service.js';
 import {
   assertHasWorkingDays,
@@ -44,11 +45,7 @@ import {
   attendanceStatusFor,
   yearOf,
 } from './leave-rules.js';
-import {
-  ATTACHMENT_URL_TTL_SECONDS,
-  LEAVE_REQUEST_ENTITY,
-  LeaveMessages,
-} from './leave.constants.js';
+import { LEAVE_REQUEST_ENTITY, LeaveMessages } from './leave.constants.js';
 import {
   HR_LEAVE_REQUEST_SELECT,
   type HrLeaveRequestRow,
@@ -331,15 +328,8 @@ export class LeaveReviewService {
     return row;
   }
 
-  private async attachmentLink(key: string) {
-    const url = await this.storage.createPresignedDownload(
-      key,
-      ATTACHMENT_URL_TTL_SECONDS,
-    );
-    const expiresAt = new Date(
-      this.clock.now().getTime() + ATTACHMENT_URL_TTL_SECONDS * 1000,
-    );
-    return { url, expiresAt: expiresAt.toISOString() };
+  private attachmentLink(key: string) {
+    return presignAttachment(this.storage, key, this.clock.now());
   }
 
   /**

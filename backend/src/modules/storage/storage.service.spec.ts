@@ -1,5 +1,6 @@
 import { jest } from '@jest/globals';
 import type { ConfigService } from '@nestjs/config';
+import type { Env } from '../../config/env.validation.js';
 import { StorageService } from './storage.service.js';
 
 const env: Record<string, string | undefined> = {
@@ -14,7 +15,7 @@ const env: Record<string, string | undefined> = {
 function createService(overrides: Record<string, string | undefined> = {}) {
   const values = { ...env, ...overrides };
   const config = { get: (key: string) => values[key] };
-  return new StorageService(config as unknown as ConfigService);
+  return new StorageService(config as unknown as ConfigService<Env, true>);
 }
 
 type PostPolicy = {

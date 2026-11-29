@@ -133,6 +133,11 @@ function setup() {
           expiresAt: new Date('2026-11-26T03:05:00.000Z'),
         }),
       ),
+    createPresignedDownload: jest
+      .fn<StorageService['createPresignedDownload']>()
+      .mockImplementation((key) =>
+        Promise.resolve(`https://storage.test/${key}?signed=1`),
+      ),
   };
   const audit = {
     recordChange: jest
@@ -649,6 +654,44 @@ describe('LeaveRequestsService.cancel', () => {
       new ConflictException(LeaveMessages.alreadyProcessed),
     );
     expect(audit.recordChange).not.toHaveBeenCalled();
+  });
+});
+
+describe('LeaveRequestsService.attachmentLink', () => {
+  const key = `leave/${EMPLOYEE}/1b4e28ba-2fa1-4d2e-8f3a-0123456789ab`;
+
+  it('lampiran milik sendiri: presigned GET 5 menit, dicari dengan (id, employeeId dari JWT)', async () => {
+    const { service, client, storage } = setup();
+    client.leaveRequest.findFirst.mockResolvedValue({ attachmentKey: key });
+
+    await expect(service.attachmentLink(USER, REQUEST)).resolves.toEqual({
+      url: `https://storage.test/${key}?signed=1`,
+      expiresAt: new Date(NOW.getTime() + 300_000).toISOString(),
+    });
+    expect(firstArgs(client.leaveRequest.findFirst)).toMatchObject({
+      where: { id: REQUEST, employeeId: EMPLOYEE },
+    });
+    expect(storage.createPresignedDownload).toHaveBeenCalledWith(key, 300);
+  });
+
+  it('pengajuan orang lain atau tidak ada: 404 tanpa membuat URL', async () => {
+    const { service, client, storage } = setup();
+    client.leaveRequest.findFirst.mockResolvedValue(null);
+
+    await expect(service.attachmentLink(USER, REQUEST)).rejects.toThrow(
+      new NotFoundException(LeaveMessages.notFound),
+    );
+    expect(storage.createPresignedDownload).not.toHaveBeenCalled();
+  });
+
+  it('pengajuan tanpa lampiran: 404', async () => {
+    const { service, client, storage } = setup();
+    client.leaveRequest.findFirst.mockResolvedValue({ attachmentKey: null });
+
+    await expect(service.attachmentLink(USER, REQUEST)).rejects.toThrow(
+      new NotFoundException(LeaveMessages.noAttachment),
+    );
+    expect(storage.createPresignedDownload).not.toHaveBeenCalled();
   });
 });
 

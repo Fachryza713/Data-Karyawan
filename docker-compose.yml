@@ -105,6 +105,20 @@ services:
       timeout: 5s
       retries: 15
 
+  # Redis khusus E2E (npm run test:e2e:db): isinya dihapus setiap test, tanpa
+  # persistensi. Profile "test", sama seperti postgres-test.
+  redis-test:
+    image: redis:7-alpine
+    profiles: ['test']
+    command: ['redis-server', '--save', '', '--appendonly', 'no']
+    ports:
+      - '6380:6379'
+    healthcheck:
+      test: ['CMD', 'redis-cli', 'ping']
+      interval: 2s
+      timeout: 3s
+      retries: 15
+
   redis:
     image: redis:7-alpine
     command: ['redis-server', '--appendonly', 'yes']

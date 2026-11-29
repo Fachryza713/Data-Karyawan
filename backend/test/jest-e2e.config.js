@@ -7,7 +7,8 @@
 export default {
   rootDir: '..',
   testEnvironment: 'node',
-  testRegex: 'test/.*\\.e2e-spec\\.ts$',
+  // Hanya test/*.e2e-spec.ts; test/e2e/ (database asli) punya config sendiri.
+  testRegex: 'test/[^/]+\\.e2e-spec\\.ts$',
   moduleFileExtensions: ['ts', 'js', 'json'],
   extensionsToTreatAsEsm: ['.ts'],
   moduleNameMapper: {

@@ -1,6 +1,7 @@
 import {
   Body,
   Controller,
+  Delete,
   Get,
   HttpCode,
   HttpStatus,
@@ -112,5 +113,17 @@ export class EmployeeProfileController {
     @Body() dto: ConfirmPhotoDto,
   ): Promise<EmployeeResponseDto> {
     return this.profile.confirmPhoto(user.id, dto.key);
+  }
+
+  @Delete('photo')
+  @Audit(EmployeeAuditActions.photoDelete)
+  @ApiOperation({
+    summary: 'Hapus foto profil saya',
+    description:
+      'Foto dihapus dari profil dan storage. Tanpa foto = tetap 200 (idempoten).',
+  })
+  @ApiOkResponse({ type: EmployeeResponseDto })
+  removePhoto(@CurrentUser() user: AuthUser): Promise<EmployeeResponseDto> {
+    return this.profile.removePhoto(user.id);
   }
 }

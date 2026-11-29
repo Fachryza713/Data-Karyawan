@@ -1,5 +1,6 @@
 import { jest } from '@jest/globals';
 import type { ConfigService } from '@nestjs/config';
+import type { Env } from '../../config/env.validation.js';
 import { type Job, UnrecoverableError } from 'bullmq';
 import { type QueryArgs, queryMock } from '../../../test/fixtures/employees.js';
 import { Prisma } from '../../generated/prisma/client.js';
@@ -74,7 +75,7 @@ function setup() {
     storage as unknown as StorageService,
     mailQueue as unknown as MailQueue,
     { now: () => NOW },
-    config as unknown as ConfigService,
+    config as unknown as ConfigService<Env, true>,
     events,
   );
   return { processor, client, storage, mailQueue, emit };
