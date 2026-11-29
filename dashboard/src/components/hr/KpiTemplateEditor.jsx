@@ -5,9 +5,8 @@ import {
 } from 'lucide-react';
 import { PageHeader, Card, Badge, Button, IconButton, Modal, Field, useToast, inputCls, cx } from '../ui';
 import { FieldError } from '../LoginPage';
-import { supabase } from '../../lib/supabase';
 import {
-  templateStatus, kpiError, useKpiTemplate, useKpiPositions, fetchTemplateIndicators,
+  templateStatus, kpiError, useKpiTemplate, useKpiPositions, fetchTemplateIndicators, useSaveKpiTemplate,
 } from '../../lib/kpi';
 
 const MAX_ITEMS = 20;
@@ -200,6 +199,7 @@ export default function KpiTemplateEditor() {
   const { positionId } = useParams();
   const navigate = useNavigate();
   const data = useKpiTemplate(positionId);
+  const saveTemplate = useSaveKpiTemplate(positionId);
   const [toast, toastNode] = useToast();
   const [name, setName] = useState('');
   const [items, setItems] = useState([]);
@@ -271,16 +271,18 @@ export default function KpiTemplateEditor() {
     setErrors(e);
     if (Object.values(e).some(Boolean)) return;
     setBusy(true);
-    const { data: result, error } = await supabase.rpc('hr_save_kpi_template', {
-      p_position_id: positionId,
-      p_name: name.trim(),
-      p_indicators: items.map((i) => ({
-        id: i.id, name: i.name.trim(), description: i.description.trim(), weight: Number(i.weight), target: i.target.trim(),
-      })),
-    });
-    if (error) {
+    let result;
+    try {
+      result = await saveTemplate({ template: data.template, savedIndicators: data.indicators, name, items });
+    } catch (error) {
+      const msg = kpiError(error, 'Template gagal disimpan. Coba lagi.');
+      // Sebagian langkah sudah tersimpan: isi ulang form dari server agar id indikator cocok.
+      if (error.partial) {
+        const fresh = await data.reload();
+        if (fresh?.position && !fresh.error) applyData(fresh);
+      }
       setBusy(false);
-      setErrors({ form: kpiError(error, 'Template gagal disimpan. Coba lagi.') });
+      setErrors({ form: error.partial ? `${msg} Sebagian perubahan sudah tersimpan; periksa lalu simpan lagi.` : msg });
       return;
     }
     toast(result.is_valid

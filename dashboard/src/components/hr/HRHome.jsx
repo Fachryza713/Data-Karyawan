@@ -4,11 +4,11 @@ import { PageHeader, Card, CardHeader, Button, Badge, Eyebrow, Skeleton, useToas
 import { formatDate, formatRupiah } from '../../lib/hr';
 import { RUN_STATUS, periodMonth, periodLabel, currentPeriod } from '../../lib/payroll';
 import { formatScore, gradeOf } from '../../lib/kpi';
-import { rpcMessage } from '../../lib/hrRequests';
+import { errorMessage } from '../../api/client';
 import { longDateJakarta } from '../../lib/useTodayAttendance';
 import { useHrDashboard, buildTasks, dueText, downloadMonthlyReport } from '../../lib/hrDashboard';
 
-/* Kategori kehadiran hari ini (kunci = kolom hr_attendance_summary). */
+/* Kategori kehadiran hari ini (kunci = ringkasan useAttendanceLog). */
 const SPLIT = [
   { key: 'tepat_waktu', label: 'Tepat waktu', color: 'bg-success' },
   { key: 'terlambat', label: 'Terlambat', color: 'bg-warning' },
@@ -238,7 +238,7 @@ function KpiProgressCard({ kpi, today, loading, go }) {
   );
 }
 
-/* ── Beranda HR: semua angka dari satu panggilan hr_dashboard() ── */
+/* ── Beranda HR: GET /dashboard/hr + log presensi hari ini + antrean pengajuan (useHrDashboard) ── */
 export default function HRHome({ go }) {
   const dash = useHrDashboard();
   const d = dash.data;
@@ -253,8 +253,8 @@ export default function HRHome({ go }) {
     setExporting(true);
     const err = await downloadMonthlyReport(period);
     setExporting(false);
-    if (err) toast(rpcMessage(err, 'Laporan gagal dibuat. Coba lagi.'), 'error');
-    else toast(`Laporan ${periodLabel(period)} diunduh.`);
+    if (err) toast(errorMessage(err, 'Laporan gagal dibuat. Coba lagi.'), 'error');
+    else toast(`Rekap absensi ${periodLabel(period)} diunduh.`);
   };
 
   const header = (
@@ -280,7 +280,7 @@ export default function HRHome({ go }) {
         <Card className="flex flex-col items-center px-6 py-14 text-center">
           <AlertCircle size={28} strokeWidth={1.6} className="text-danger" aria-hidden="true" />
           <h2 className="mt-3 text-base font-semibold">Ringkasan gagal dimuat</h2>
-          <p className="mt-1 max-w-sm text-sm text-muted">{rpcMessage(dash.error, 'Periksa koneksi internet, lalu coba lagi.')}</p>
+          <p className="mt-1 max-w-sm text-sm text-muted">{errorMessage(dash.error, 'Periksa koneksi internet, lalu coba lagi.')}</p>
           <Button variant="secondary" className="mt-5" onClick={dash.reload}>Coba lagi</Button>
         </Card>
         {toastNode}
@@ -311,13 +311,13 @@ export default function HRHome({ go }) {
             unit={`/ ${att?.total ?? 0}`}
             note={!d?.is_workday ? 'Hari ini bukan hari kerja'
               : att?.total ? `${Math.round((present / att.total) * 100)}% tingkat kehadiran` : 'Belum ada karyawan'}
-            loading={loading}
+            loading={loading || !att}
             onClick={() => go('kehadiran')}
           />
           <Stat
             label="Pengajuan menunggu"
             value={pr?.count}
-            note={pr?.count ? `Mulai terdekat ${formatDate(pr.nearest_start)}` : 'Tidak ada yang menunggu'}
+            note={!pr?.count ? 'Tidak ada yang menunggu' : pr.nearest_start ? `Mulai terdekat ${formatDate(pr.nearest_start)}` : 'Menunggu persetujuan'}
             loading={loading}
             onClick={() => go('kehadiran')}
           />
@@ -336,7 +336,8 @@ export default function HRHome({ go }) {
             title="Kehadiran hari ini"
             action={<button type="button" onClick={() => go('kehadiran')} className="text-[13px] font-medium text-accent-text hover:underline">Detail</button>}
           />
-          <AttendanceSplit att={att} isWorkday={d?.is_workday} loading={loading} />
+          {/* Rincian kehadiran dari log presensi hari ini; bisa menyusul setelah angka lain. */}
+          <AttendanceSplit att={att} isWorkday={d?.is_workday} loading={loading || !att} />
         </Card>
       </div>
 

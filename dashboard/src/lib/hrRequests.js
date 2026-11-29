@@ -10,13 +10,6 @@ import { toRequestRow, useLeaveTypes } from './leave';
  * Persetujuan pengajuan (cuti, sakit, izin, WFH, dinas) untuk HR lewat /leave-requests.
  */
 
-/** Pesan error RPC Supabase yang aman ditampilkan. Masih dipakai beranda HR (HRHome) yang belum dimigrasi. */
-export function rpcMessage(error, fallback = 'Gagal memproses. Coba lagi.') {
-  if (['P0001', 'P0002', '42501', '22023'].includes(error?.code) && error.message) return error.message;
-  if (/fetch|network/i.test(error?.message ?? '')) return 'Tidak dapat terhubung ke server. Periksa koneksi internet.';
-  return fallback;
-}
-
 /** Riwayat yang diambil per status (terbaru diproses dulu diurutkan di klien). */
 const HISTORY_MAX_PAGES = 10;
 const HISTORY_STATUSES = { semua: ['APPROVED', 'REJECTED'], disetujui: ['APPROVED'], ditolak: ['REJECTED'] };

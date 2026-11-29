@@ -30,3 +30,9 @@ export const getAttendanceSummary = (date) => api.get('/attendances/summary', { 
 
 /** CSV log presensi (filter sama dengan getAttendanceLog, maks 93 hari). Mengembalikan Response file. */
 export const exportAttendanceCsv = (query) => api.get('/attendances/export', { query, headers: { Accept: 'text/csv' } });
+
+/** CSV rekap absensi satu bulan ("YYYY-MM") per karyawan. Mengembalikan Response file. */
+export const exportAttendanceRecap = (period) => api.get(`/attendance-recaps/${period}/export`, { headers: { Accept: 'text/csv' } });
+
+/** Hitung ulang rekap satu bulan (sinkron, idempoten). 409 = sedang dihitung proses lain. */
+export const rebuildAttendanceRecap = (period) => api.post(`/attendance-recaps/${period}/rebuild`);

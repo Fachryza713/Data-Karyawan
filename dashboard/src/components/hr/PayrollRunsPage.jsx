@@ -2,10 +2,9 @@ import React, { useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Plus, RefreshCw, Loader2, AlertCircle, ChevronRight } from 'lucide-react';
 import { PageHeader, Card, Badge, Button, IconButton, Modal, Field, inputCls, cx } from '../ui';
-import { supabase } from '../../lib/supabase';
 import { formatRupiah } from '../../lib/hr';
 import {
-  RUN_STATUS, periodLabel, currentPeriod, payrollError, usePayrollRuns,
+  RUN_STATUS, periodLabel, currentPeriod, payrollError, useCreatePayroll, usePayrollRuns,
 } from '../../lib/payroll';
 
 /** "2026-11" + n bulan. */
@@ -26,6 +25,7 @@ function CreateRunModal({ existing, onClose, onCreated }) {
     const cur = currentPeriod();
     return existing.has(cur) ? options.find((p) => !existing.has(p)) ?? cur : cur;
   });
+  const create = useCreatePayroll();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(null);
 
@@ -38,13 +38,17 @@ function CreateRunModal({ existing, onClose, onCreated }) {
     }
     setBusy(true);
     setError(null);
-    const { data, error: err } = await supabase.rpc('create_payroll_run', { p_period: period });
-    setBusy(false);
-    if (err) {
+    let result;
+    try {
+      // Periode DRAFT dibuat lalu langsung dihitung dari data gaji dan tarif yang berlaku.
+      result = await create.mutateAsync(period);
+    } catch (err) {
+      setBusy(false);
       setError(payrollError(err, 'Payroll gagal dibuat. Coba lagi.'));
       return;
     }
-    onCreated(period, data);
+    setBusy(false);
+    onCreated(period, result);
   };
 
   return (
@@ -159,9 +163,7 @@ export default function PayrollRunsPage() {
                     <td className="px-5 py-3"><Badge tone={st.tone} dot>{st.label}</Badge></td>
                     <td className="num px-5 py-3 text-right">{r.employee_count}</td>
                     <td className="num px-5 py-3 text-right">{formatRupiah(r.total_gross)}</td>
-                    <td className="num px-5 py-3 text-right text-muted">
-                      {formatRupiah(Number(r.total_bpjs_employee) + Number(r.total_pph21))}
-                    </td>
+                    <td className="num px-5 py-3 text-right text-muted">{formatRupiah(r.total_bpjs_pph21)}</td>
                     <td className="num px-5 py-3 text-right font-semibold">{formatRupiah(r.total_net)}</td>
                     <td className="num px-5 py-3 text-right text-muted">{formatRupiah(r.total_employer)}</td>
                     <td className="px-3 py-3 text-faint"><ChevronRight size={16} aria-hidden="true" /></td>
