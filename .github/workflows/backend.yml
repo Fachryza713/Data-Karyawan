@@ -151,5 +151,21 @@ jobs:
         run: |
           docker run --rm --entrypoint sh hris-backend:ci -c '
             test -f dist/main.js && test -f dist/worker.js &&
+            test -f dist/demo/demo-cli.js &&
             test ! -d node_modules/jest && test ! -d src &&
             test "$(id -u)" != 0'
+
+      # npm run release (pre-deploy) butuh Prisma CLI, skema, dan migrasi.
+      - name: Image bisa menjalankan prisma migrate deploy
+        run: |
+          docker run --rm --entrypoint sh hris-backend:ci -c '
+            test -f prisma/migrations/migration_lock.toml &&
+            test -f prisma.config.ts &&
+            npx --no-install prisma --version'
+
+      # Prisma Client hasil build harus bisa di-load Node (import .js, bukan
+      # .ts), kalau tidak `node dist/main.js` gagal saat start.
+      - name: Prisma Client di image bisa di-import
+        run: |
+          docker run --rm --entrypoint node hris-backend:ci \
+            -e "await import('/app/dist/generated/prisma/client.js')"

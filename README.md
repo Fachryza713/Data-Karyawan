@@ -1,276 +1,230 @@
 # HRIS Blue Rose Tech
 
-Aplikasi web **Human Resource Information System** dengan dua portal: **Portal Karyawan** untuk absen GPS, cuti, dan slip gaji, serta **Portal HR & Admin** untuk data karyawan, approval, payroll, dan evaluasi kinerja. Dibangun dengan React + Vite di frontend dan Supabase (Postgres, Auth, Storage, Realtime, Edge Functions) di backend. Semua logika sensitif (absen, approval, payroll, KPI) berjalan di database lewat fungsi `security definer` dan dilindungi Row Level Security.
+[![Backend CI](https://github.com/Fachryza713/Data-Karyawan/actions/workflows/backend.yml/badge.svg?branch=master)](https://github.com/Fachryza713/Data-Karyawan/actions/workflows/backend.yml)
+[![Dashboard CI](https://github.com/Fachryza713/Data-Karyawan/actions/workflows/dashboard.yml/badge.svg?branch=master)](https://github.com/Fachryza713/Data-Karyawan/actions/workflows/dashboard.yml)
 
-> Proyek portofolio. Semua nama, NIP, nomor rekening, dan nomor BPJS di data demo **fiktif**.
+Aplikasi web **Human Resource Information System** dengan dua portal: **Portal Karyawan** untuk absen GPS, cuti, dan slip gaji, serta **Portal HR** untuk data karyawan, approval, payroll, dan evaluasi kinerja. Backend berupa REST API **NestJS + PostgreSQL + Prisma** dengan **Redis/BullMQ** untuk job latar belakang dan storage S3-compatible untuk file; frontend **React + Vite**. Aturan bisnis (jarak GPS, saldo cuti, payroll, KPI) dijalankan dan diuji di server.
 
-**Demo:** https://GANTI-DENGAN-DOMAIN.vercel.app
+> Proyek portofolio magang backend. Semua nama, NIP, nomor rekening, dan nomor BPJS di data demo **fiktif**.
+
+| | |
+| --- | --- |
+| **Demo** | https://hris-bluerose.vercel.app |
+| **Swagger (API docs)** | https://hris-bluerose-api.up.railway.app/docs |
+| **Panduan deploy** | [`docs/deploy.md`](docs/deploy.md) |
 
 | Akun demo | Email | Kata sandi | Portal |
 | --- | --- | --- | --- |
-| Karyawan (Raditya Pratama, Frontend Developer) | `demo.karyawan@bluerose.test` | `DemoKaryawan2026` | `/app` |
-| HR (Dian Lestari, HR Manager) | `demo.hr@bluerose.test` | `DemoHR2026` | `/hr` |
+| HR (Dian Lestari, HR Manager) | `hr@bluerose.test` | `BlueRose#2026` | `/hr` |
+| Karyawan (Raditya Pratama, Frontend Developer) | `karyawan@bluerose.test` | `BlueRose#2026` | `/app` |
+
+Data demo berisi 30 karyawan, riwayat absensi dua bulan, pengajuan cuti/WFH/dinas di semua status, payroll bulan lalu (sudah dibayar, dengan PDF slip) dan bulan ini (draft), serta penilaian KPI kuartal berjalan. Semua data dan file direset otomatis setiap hari pukul 03:00 WIB, jadi silakan mencoba apa saja. Email tidak dikirim di demo publik (hanya dicatat di log).
 
 ## Screenshot
 
-Diambil dari data demo (`supabase/seed-demo.sql`).
+<!-- Perbarui dengan screenshot dari demo live (data demo terbaru). -->
 
-### Portal Karyawan
-
-| Beranda | Kehadiran & cuti |
+| Portal Karyawan: beranda | Portal HR: ringkasan |
 | --- | --- |
-| ![Beranda karyawan](docs/screenshots/karyawan-beranda.png) | ![Kehadiran & cuti](docs/screenshots/karyawan-kehadiran.png) |
-| **Slip gaji** | |
-| ![Slip gaji](docs/screenshots/karyawan-slip.png) | |
+| ![Beranda Portal Karyawan](docs/screenshots/karyawan-beranda.png) | ![Ringkasan Portal HR](docs/screenshots/hr-beranda.png) |
 
-<p align="center"><img src="docs/screenshots/karyawan-mobile-dark.png" alt="Beranda karyawan di HP, mode gelap" width="300"></p>
-
-### Portal HR
-
-| Ringkasan | Notifikasi |
-| --- | --- |
-| ![Ringkasan HR](docs/screenshots/hr-beranda.png) | ![Notifikasi](docs/screenshots/hr-notifikasi.png) |
-| **Data karyawan** | **Approval pengajuan** |
-| ![Data karyawan](docs/screenshots/hr-karyawan.png) | ![Approval pengajuan](docs/screenshots/hr-kehadiran.png) |
-| **Payroll** | **Penilaian KPI** |
-| ![Payroll](docs/screenshots/hr-payroll.png) | ![Penilaian KPI](docs/screenshots/hr-kpi.png) |
-
-## Fitur per role
-
-### Karyawan (`/app`)
-
-- **Login, lupa & ganti kata sandi** (Supabase Auth). Karyawan yang login ke portal HR ditolak, dan sebaliknya.
-- **Beranda**: sapaan sesuai jam WIB, status absen hari ini, rekap kehadiran bulan ini, sisa cuti, slip terakhir, manfaat aktif. Satu panggilan RPC `my_dashboard()`.
-- **Absen masuk/pulang berbasis GPS**: jarak ke kantor dihitung di server (haversine). Di luar radius ditolak kecuali ada izin WFH/dinas yang disetujui. Status tepat waktu, terlambat, atau pulang cepat dihitung dari shift.
-- **Pengajuan** cuti tahunan (memotong kuota), sakit (lampiran), izin khusus, WFH, dan dinas luar. Pengajuan yang masih menunggu bisa dibatalkan.
-- **Riwayat kehadiran** per bulan.
-- **Profil**: ubah data diri dan foto. Data organisasi (jabatan, divisi, gaji) hanya bisa diubah HR.
-- **Gaji & manfaat**: slip gaji per periode (siap cetak/PDF), sembunyikan nominal, BPJS Kesehatan, BPJS Ketenagakerjaan, dan asuransi.
-- **Notifikasi realtime**: pengajuan disetujui/ditolak, slip terbit.
-
-### HR (`/hr`)
-
-- **Ringkasan**: karyawan aktif, kehadiran hari ini per status, pengajuan menunggu, status payroll bulan berjalan, progres KPI, daftar "Perlu tindakan" yang diurutkan berdasarkan tenggat, dan unduhan CSV laporan bulanan. Satu panggilan RPC `hr_dashboard()`.
-- **Data karyawan**: daftar dengan pencarian, filter, dan pagination; undang karyawan baru lewat email (Edge Function); ubah data; riwayat gaji; nonaktifkan akun.
-- **Master data & pengaturan**: divisi, jabatan, kantor (titik GPS + radius), shift, hari libur.
-- **Kehadiran & cuti**: log presensi semua karyawan (termasuk di luar radius dan alpa), ekspor CSV, serta approval cuti/izin/WFH/dinas dengan catatan. HR tidak bisa menyetujui pengajuannya sendiri.
-- **Penggajian**: payroll bulanan Draft → Final → Dibayar, BPJS karyawan dan perusahaan dihitung otomatis, bonus/PPh 21 manual, buka ulang run dengan alasan.
-- **Evaluasi kinerja**: template KPI per jabatan (total bobot 100%), periode kuartalan, penilaian per karyawan dengan skor akhir dan grade yang dihitung saat mengetik. Hasil KPI hanya terlihat oleh HR; karyawan tidak bisa membaca tabel KPI (RLS).
-- **Audit log** di database (`audit_logs`, hanya bisa dibaca HR) mencatat approval, perubahan gaji, finalisasi payroll, dan perubahan data karyawan.
-- Akun HR mengikuti aturan yang sama: notifikasi pribadi dan tidak bisa menyetujui pengajuan sendiri.
-
-## Tech stack
-
-| Lapisan | Teknologi |
-| --- | --- |
-| UI | React 18, Vite 6, Tailwind CSS 3 (design token + dark mode), lucide-react |
-| Routing | React Router 6 (`/app/*`, `/hr/*`) |
-| Data client | `@supabase/supabase-js` v2 (hanya anon key) |
-| Database | Supabase Postgres + Row Level Security di semua tabel |
-| Logika server | Postgres functions (RPC `security definer`), Supabase Edge Functions (Deno) |
-| Auth | Supabase Auth (email + password, undangan email) |
-| File | Supabase Storage (`avatars` publik, `attachments` privat) |
-| Realtime | Supabase Realtime (`postgres_changes` pada `notifications`) |
-| Job terjadwal | `pg_cron` (tandai alpa setiap hari 23:59 WIB) |
-| Kualitas | ESLint 9, Prettier 3, uji RLS (`supabase/tests/rls.sql`) |
-| Hosting | Vercel (frontend), Supabase (backend) |
+Screenshot halaman lain ada di [`docs/screenshots/`](docs/screenshots/).
 
 ## Arsitektur
 
 ```mermaid
 flowchart LR
-  subgraph Klien["Browser (HP / desktop)"]
-    SPA["React SPA<br/>Portal Karyawan /app<br/>Portal HR /hr"]
+  user([Browser<br/>React SPA])
+
+  subgraph vercel[Vercel]
+    static[File statis<br/>dashboard/dist]
+    rewrite[Rewrite /api/*<br/>tanpa cache]
   end
 
-  subgraph Vercel
-    CDN["Static hosting + rewrite SPA"]
+  subgraph railway[Railway]
+    api[API NestJS<br/>/api/v1, /docs, /health<br/>job terjadwal]
+    worker[Worker BullMQ<br/>PDF slip, email]
+    cron[demo-reset<br/>cron 03:00 WIB]
+    pg[(PostgreSQL 16)]
+    redis[(Redis 7)]
+    bucket[(Storage S3<br/>Railway Bucket)]
   end
 
-  subgraph Supabase
-    AUTH["Auth<br/>(JWT)"]
-    REST["PostgREST<br/>SELECT + RPC"]
-    RT["Realtime"]
-    ST["Storage<br/>avatars, attachments"]
-    EF["Edge Functions<br/>invite-employee<br/>set-employee-active"]
-    subgraph PG["Postgres"]
-      RLS["Tabel + RLS"]
-      RPC["RPC security definer<br/>absen, approval,<br/>payroll, KPI, dashboard"]
-      TRG["Trigger<br/>notifikasi, audit log"]
-      CRON["pg_cron<br/>mark_absent()"]
-    end
-  end
+  smtp[[SMTP<br/>Mailpit lokal / log di demo]]
 
-  CDN -- "HTML/JS/CSS" --> SPA
-  SPA -- "login, refresh token" --> AUTH
-  SPA -- "anon key + JWT" --> REST
-  REST --> RLS
-  REST --> RPC
-  RPC --> RLS
-  RLS --> TRG
-  CRON --> RLS
-  SPA -- "websocket (filter user_id)" --> RT
-  TRG -- "publication supabase_realtime" --> RT
-  SPA -- "upload/unduh (policy per folder)" --> ST
-  SPA -- "JWT HR" --> EF
-  EF -- "service_role (server saja)" --> AUTH
-  EF --> REST
+  user -->|HTTPS, satu origin| static
+  user -->|/api/*, cookie refresh first-party| rewrite
+  rewrite -->|proxy| api
+  user -->|presigned POST/GET| bucket
+  api -->|Prisma| pg
+  api -->|rate limit, cache, pub/sub SSE| redis
+  api -->|enqueue job| redis
+  api -->|presign, cek file| bucket
+  redis -->|job| worker
+  worker --> pg
+  worker -->|upload PDF| bucket
+  worker --> smtp
+  cron --> pg
+  cron --> redis
+  cron --> bucket
 ```
 
-- Browser hanya memegang **anon key**. `service_role` hanya ada di Edge Function.
-- Client tidak pernah menulis langsung ke `attendances`, `payslips`, `requests`, atau tabel KPI. Semua lewat RPC yang memeriksa `auth.uid()` dan `is_hr()`.
-- Jarak GPS, status keterlambatan, BPJS, take home pay, dan skor KPI dihitung di server, jadi tidak bisa dimanipulasi dari browser.
+- **Satu origin**: Vercel meneruskan `/api/*` ke API, sehingga cookie refresh token menjadi cookie first-party dan tidak diblokir browser ([ADR 0010](docs/adr/0010-satu-origin-lewat-rewrite.md)).
+- **Satu image Docker, tiga proses**: API, worker, dan cron reset demo memakai `backend/Dockerfile` (stage `prod`).
+- **Rilis**: CI hijau di `master` → Railway membangun image → pre-deploy `prisma migrate deploy` + seed demo jika database kosong → healthcheck → versi baru aktif. Frontend dipromosikan Vercel setelah Dashboard CI hijau.
 
-### Skema database
+## Fitur per role
 
-| Kelompok | Tabel |
+### Karyawan (`/app`)
+
+- **Login, lupa dan ganti kata sandi**. Karyawan yang login ke portal HR ditolak, dan sebaliknya.
+- **Beranda**: status absen hari ini, rekap kehadiran bulan ini, sisa cuti, pengajuan menunggu, slip terakhir, dan manfaat aktif.
+- **Absen masuk/pulang berbasis GPS**: jarak ke kantor dihitung server (haversine); di luar radius ditolak kecuali ada izin WFH/dinas yang disetujui. Tepat waktu, terlambat, atau pulang cepat dihitung dari shift dan jam server.
+- **Pengajuan** cuti tahunan (memotong kuota), sakit (lampiran), izin khusus, WFH, dan dinas luar; pengajuan yang masih menunggu bisa dibatalkan.
+- **Riwayat kehadiran** per bulan.
+- **Profil**: ubah data diri dan foto (upload langsung ke storage lewat presigned URL).
+- **Gaji dan manfaat**: slip per periode dengan PDF, BPJS Kesehatan, BPJS Ketenagakerjaan, dan asuransi.
+- **Notifikasi realtime** (SSE): pengajuan disetujui/ditolak, slip terbit.
+
+### HR (`/hr`)
+
+- **Ringkasan**: karyawan aktif, kehadiran hari ini per status, pengajuan menunggu, status payroll bulan berjalan, progres KPI, dan daftar "perlu tindakan".
+- **Data karyawan**: pencarian, filter, pagination; tambah karyawan dengan email undangan; ubah data; riwayat gaji; nonaktifkan dan pulihkan (soft delete).
+- **Master data dan pengaturan**: departemen, jabatan, kantor (titik GPS + radius), shift, hari libur, kontak bantuan.
+- **Kehadiran dan cuti**: log presensi semua karyawan, ekspor CSV, rekap bulanan, serta approval cuti/izin/WFH/dinas dengan catatan. HR tidak bisa menyetujui pengajuannya sendiri.
+- **Penggajian**: payroll bulanan Draft → Final → Dibayar; BPJS karyawan dan perusahaan dihitung otomatis; bonus, PPh 21, dan potongan lain diisi manual; PDF slip dibuat worker; buka kembali periode Final dengan alasan.
+- **Evaluasi kinerja**: template KPI per jabatan (total bobot 100%), periode kuartalan, penilaian dengan nilai akhir dan grade. Hanya HR yang bisa melihat KPI.
+- **Audit log** perubahan penting (approval, gaji, payroll, data karyawan).
+
+## Tech stack
+
+| Lapisan | Teknologi |
 | --- | --- |
-| Organisasi | `divisions`, `positions`, `offices`, `shifts`, `holidays`, `profiles` |
-| Presensi | `attendances` |
-| Cuti & izin | `leave_types`, `leave_balances`, `requests` |
-| Penggajian | `salary_components`, `benefits`, `payroll_settings`, `payroll_runs`, `payslips` |
-| KPI | `kpi_templates`, `kpi_indicators`, `kpi_periods`, `kpi_reviews`, `kpi_scores` |
-| Sistem | `notifications`, `audit_logs` |
+| API | NestJS 12 (TypeScript strict, ESM), `class-validator`, Swagger/OpenAPI |
+| Database | PostgreSQL 16, Prisma 7 (migrasi SQL, CHECK dan `EXCLUDE` constraint) |
+| Auth | JWT access token 15 menit + refresh token opaque berotasi (cookie httpOnly), argon2id, rate limit Redis |
+| Job dan realtime | Redis 7, BullMQ (PDF slip pdfkit, email), `@nestjs/schedule`, Server-Sent Events |
+| File | Storage S3-compatible (MinIO lokal, Railway Buckets di demo), presigned URL |
+| Email | nodemailer (Mailpit lokal; `MAIL_TRANSPORT=log` di demo) |
+| Frontend | React 18, Vite 6, Tailwind CSS 3, React Router 6, TanStack Query 5, lucide-react |
+| Test | Jest: unit, e2e (mock), integration dan e2e dengan PostgreSQL + Redis asli; coverage minimal 80% untuk logika inti |
+| CI/CD | GitHub Actions; Railway (Wait for CI) dan Vercel (Deployment Checks) |
+| Lokal | Docker Compose: PostgreSQL, Redis, MinIO, Mailpit, API, worker |
+| Hosting | Vercel (frontend), Railway (API, worker, cron, PostgreSQL, Redis, Bucket) |
 
-Skema, RLS, RPC, dan trigger ada di [`supabase/migrations`](supabase/migrations) (urut waktu). Database bisa dibuat ulang dari nol dengan `npx supabase db reset`.
+## Model data
 
-### Keamanan & uji RLS
+![ERD](docs/erd.svg)
 
-`supabase/tests/rls.sql` membuktikan bahwa, sebagai karyawan A:
+27 tabel di PostgreSQL, didefinisikan di [`backend/prisma/schema.prisma`](backend/prisma/schema.prisma). Penjelasan per tabel ada di PRD bagian 7 ([`PRD — HRIS Blue Rose Tech.md`](PRD%20—%20HRIS%20Blue%20Rose%20Tech.md)). ERD dibuat ulang dengan `npm run erd` di `backend/`.
 
-- tidak bisa membaca, mengubah, atau menghapus data karyawan B di setiap tabel;
-- tidak bisa insert langsung ke `attendances`, `payslips`, dan tabel lain yang hanya boleh ditulis server;
-- tidak bisa menaikkan role sendiri;
-- tidak bisa memanggil 25 RPC khusus HR dan fungsi internal.
+## Keputusan teknis
 
-Skrip juga memeriksa bahwa anon tidak bisa membaca tabel apa pun, semua tabel ber-RLS, dan setiap RPC yang terbuka sudah diaudit. Data uji dibuat lalu dibatalkan, jadi aman dijalankan di cloud:
+Setiap keputusan dicatat di [`docs/adr/`](docs/adr/) dengan format konteks, keputusan, alternatif, dan konsekuensi.
 
-```bash
-npx supabase db query --remote -f supabase/tests/rls.sql   # cloud
-npx supabase db query -f supabase/tests/rls.sql            # lokal
-# Hasil: "RLS AUDIT LULUS: 130/130 pemeriksaan ..."
-```
+| Keputusan | Ringkasnya |
+| --- | --- |
+| [NestJS + Prisma](docs/adr/0001-nestjs-prisma.md) | Aturan bisnis sebagai kode TypeScript yang bisa diuji, menggantikan RLS + RPC Supabase. |
+| [Access + refresh token](docs/adr/0002-access-refresh-token.md) | Access token pendek di memori; refresh token di cookie httpOnly, dirotasi setiap dipakai; token lama yang dipakai lagi mencabut seluruh sesi. |
+| [Jarak GPS di server](docs/adr/0003-jarak-gps-di-server.md) | Browser hanya mengirim koordinat; jarak, radius, dan status keterlambatan dihitung server. |
+| [Conditional update saldo cuti](docs/adr/0004-conditional-update-saldo-cuti.md) | `UPDATE ... WHERE used + n <= quota` dan status `PENDING` di kondisi, bukan baca-cek-tulis; aman dari approve bersamaan. |
+| [Payroll idempotent + snapshot](docs/adr/0005-payroll-idempotent-snapshot.md) | Advisory lock per periode + upsert per karyawan; slip menyimpan snapshot angka dan tarif sehingga tidak berubah setelah Final. |
+| [Uang memakai Decimal](docs/adr/0006-uang-decimal.md) | `decimal(15,2)` dan `Prisma.Decimal`, uang sebagai string di API, CHECK bruto/neto di database. |
+| [Slip PDF lewat queue](docs/adr/0007-slip-pdf-lewat-queue.md) | Finalize hanya mengantrekan job; worker membuat PDF dengan retry, status `QUEUED → READY/FAILED`. |
+| [Soft delete](docs/adr/0008-soft-delete-karyawan.md) | Karyawan keluar tetap punya riwayat; filter otomatis lewat extension Prisma. |
+| [KPI hanya untuk HR](docs/adr/0009-kpi-hanya-hr.md) | Semua endpoint KPI `@Roles(HR)`, diuji otomatis; penilaian menyimpan snapshot indikator. |
+| [Satu origin lewat rewrite](docs/adr/0010-satu-origin-lewat-rewrite.md) | Vercel meneruskan `/api/*` supaya cookie refresh first-party. |
 
-## Setup lokal
+## Menjalankan lokal
 
-Prasyarat: **Node.js 20+**, **Docker Desktop** (untuk Supabase lokal), dan Git.
+Prasyarat: Docker Desktop, Node.js 24+, Git.
 
-1. Clone repo dan pasang dependensi frontend:
-
-   ```bash
-   git clone <url-repo> hris-blue-rose-tech
-   cd hris-blue-rose-tech/dashboard
-   npm install
-   cd ..
-   ```
-
-2. Jalankan Supabase lokal (Postgres, Auth, Storage, Realtime, Studio):
-
-   ```bash
-   npx supabase start
-   ```
-
-   Catat `API URL` dan `anon key` dari output-nya. Bisa juga dilihat lagi dengan `npx supabase status`.
-
-3. Buat database dari migrasi + seed. Perintah ini menjalankan semua file di `supabase/migrations`, lalu `seed.sql` (master data) dan `seed-demo.sql` (akun demo, 28 karyawan fiktif, absen 2 bulan, pengajuan, payroll, KPI):
+1. Clone repo, lalu jalankan semua service backend dari root repo:
 
    ```bash
-   npx supabase db reset
+   docker compose up -d --build
    ```
 
-4. Isi environment frontend:
+   PostgreSQL, Redis, MinIO (bucket dibuat otomatis), Mailpit, API (hot reload), dan worker. Tunggu sampai `docker compose ps` menunjukkan `api` healthy.
+
+2. Terapkan migrasi dan isi data dasar (akun demo + 30 karyawan):
 
    ```bash
-   cp dashboard/.env.example dashboard/.env
-   # VITE_SUPABASE_URL=http://127.0.0.1:54321
-   # VITE_SUPABASE_ANON_KEY=<anon key dari langkah 2>
+   docker compose exec api npx prisma migrate dev
+   docker compose exec api npm run db:seed
    ```
 
-5. (Opsional) Jalankan Edge Functions untuk fitur undang/nonaktifkan karyawan:
+   Untuk data demo lengkap seperti di demo publik (absensi, pengajuan, payroll, KPI), jalankan reset demo. **Perintah ini menghapus semua data dan semua file di bucket lokal.**
 
    ```bash
-   npx supabase functions serve
+   docker compose exec -e SEED_DEMO=true api node dist/demo/demo-cli.js reset
    ```
 
-6. Jalankan aplikasi, lalu buka http://localhost:5173 dan login dengan akun demo di atas:
+3. Jalankan frontend:
 
    ```bash
    cd dashboard
+   cp .env.example .env    # VITE_API_URL=/api/v1, Vite meneruskan /api ke localhost:3000
+   npm ci
    npm run dev
    ```
 
-7. (Opsional) Uji RLS: `npx supabase db query -f supabase/tests/rls.sql`
+4. Buka http://localhost:5173 dan login dengan akun demo di atas.
 
-Skrip frontend (di `dashboard/`): `npm run dev`, `npm run build`, `npm run preview`, `npm run lint`, `npm run format`, `npm run format:check`.
+| Service | Alamat |
+| --- | --- |
+| Frontend (Vite) | http://localhost:5173 |
+| API + Swagger | http://localhost:3000/api/v1, http://localhost:3000/docs |
+| Bull Board (hanya lokal) | http://localhost:3000/admin/queues (`admin` / `dev-only-queue-dashboard`) |
+| MinIO console | http://localhost:9001 (`minioadmin` / `minioadmin`) |
+| Mailpit (email lokal) | http://localhost:8025 |
 
-> Absen GPS butuh HTTPS atau `localhost`. Untuk mencoba dari HP di jaringan yang sama, gunakan tunnel HTTPS atau deploy ke Vercel.
+> Absen GPS butuh HTTPS atau `localhost`. Untuk mencoba dari HP, pakai demo online atau tunnel HTTPS.
 
-## Deploy
+Detail backend (env, script, konvensi, modul) ada di [`backend/README.md`](backend/README.md).
 
-### 1. Supabase (cloud)
+## Test
+
+Dari folder `backend/`:
 
 ```bash
-npx supabase login
-npx supabase link --project-ref <project-ref>
-npx supabase db push --remote                                # semua migrasi
-npx supabase db query --remote -f supabase/seed.sql          # master data
-npx supabase db query --remote -f supabase/seed-demo.sql     # data demo (opsional)
-npx supabase functions deploy invite-employee set-employee-active
+npm run lint && npm run typecheck
+npm test                  # unit test
+npm run test:cov          # unit test + coverage (gagal jika logika inti < 80%)
+npm run test:e2e          # e2e wiring aplikasi utuh, database dan Redis di-mock
+
+# Dengan PostgreSQL dan Redis asli (data di tmpfs):
+docker compose --profile test up -d postgres-test redis-test
+TEST_DATABASE_URL=postgresql://hris:hris@localhost:5433/hris_test npm run test:int
+npm run test:e2e:db       # alur utama + uji keamanan semua route
 ```
 
-Edge Functions memakai `SUPABASE_URL`, `SUPABASE_ANON_KEY`, dan `SUPABASE_SERVICE_ROLE_KEY` yang otomatis tersedia di Supabase. Tidak ada secret yang perlu ditambahkan.
-
-**Menyegarkan data demo.** `pg_cron` menandai alpa setiap hari untuk karyawan yang tidak absen, termasuk karyawan fiktif. Jalankan ulang `seed-demo.sql` kapan saja. Seed ini aman diulang: data tidak terduplikasi, dan riwayat absen dua bulan terakhir diisi ulang.
-
-### 2. Vercel
-
-1. Import repo di Vercel. Set **Root Directory** = `dashboard`. Framework Vite terdeteksi dari `dashboard/vercel.json`, yang juga berisi rewrite SPA ke `index.html`, cache aset, dan header keamanan.
-2. Isi **Environment Variables** untuk Production dan Preview:
-
-   | Nama | Nilai |
-   | --- | --- |
-   | `VITE_SUPABASE_URL` | `https://<project-ref>.supabase.co` |
-   | `VITE_SUPABASE_ANON_KEY` | anon / publishable key (Project Settings → API) |
-
-   Jangan pernah menambahkan `service_role` key ke Vercel.
-3. Deploy, lalu catat domainnya, misalnya `https://hris-blue-rose-tech.vercel.app`.
-
-### 3. URL Auth di Supabase
-
-Buka Dashboard Supabase → **Authentication → URL Configuration**:
-
-| Setelan | Nilai |
-| --- | --- |
-| Site URL | `https://<domain-vercel>` |
-| Redirect URLs | `https://<domain-vercel>/update-password`<br>`https://<domain-vercel>/**`<br>`http://localhost:5173/update-password` |
-
-Tautan reset kata sandi dan undangan karyawan mengarah ke `/update-password`. Kalau ingin mencoba dari Preview deployment Vercel, tambahkan juga pola domain preview, misalnya `https://*-<tim>.vercel.app/**`.
+Frontend: `npm run lint` dan `npm run build` di `dashboard/`. Semua dijalankan di GitHub Actions setiap push dan pull request.
 
 ## Struktur folder
 
 ```text
 .
-├── dashboard/                   # Frontend React + Vite (Root Directory di Vercel)
-│   ├── public/assets/           # Logo (favicon, sidebar, login)
+├── .github/workflows/       # backend.yml (lint, test, e2e, image Docker), dashboard.yml (lint, build)
+├── .railway/railway.ts      # Infrastructure as Code Railway: API, worker, cron, PostgreSQL, Redis, bucket
+├── backend/                 # REST API NestJS
+│   ├── prisma/              # schema.prisma, migrasi SQL, seed lokal
 │   ├── src/
-│   │   ├── main.jsx             # Entry React
-│   │   ├── AppRouter.jsx        # Routing per role (/login, /app/*, /hr/*)
-│   │   ├── App.jsx              # Portal Karyawan
-│   │   ├── components/          # Halaman & kartu Portal Karyawan, komponen UI bersama (ui.jsx)
-│   │   │   └── hr/              # Halaman Portal HR (beranda, karyawan, payroll, KPI, pengaturan)
-│   │   ├── context/             # AuthContext (sesi + profil)
-│   │   └── lib/                 # Klien Supabase, hook data, helper format per modul
-│   ├── .env.example             # Contoh VITE_SUPABASE_URL & VITE_SUPABASE_ANON_KEY
-│   ├── eslint.config.js         # ESLint 9 (flat config)
-│   ├── .prettierrc.json         # Prettier
-│   ├── tailwind.config.js       # Design token (warna lewat CSS variable, dark mode)
-│   └── vercel.json              # Rewrite SPA, cache aset, header keamanan
-├── supabase/
-│   ├── migrations/              # Skema, RLS, RPC, trigger (urut waktu)
-│   ├── functions/               # Edge Functions: invite-employee, set-employee-active, _shared
-│   ├── tests/rls.sql            # Audit Row Level Security (selalu rollback)
-│   ├── seed.sql                 # Master data: divisi, jabatan, kantor, shift, libur, contoh KPI
-│   ├── seed-demo.sql            # Akun demo + data demo fiktif
-│   └── config.toml              # Konfigurasi Supabase lokal (Auth URL, seed)
-└── docs/screenshots/            # Screenshot untuk README
+│   │   ├── modules/         # auth, employees, attendance, leave, payroll, kpi, notifications, dashboard, ...
+│   │   ├── demo/            # data demo: seed, riwayat, reset harian, CLI rilis
+│   │   ├── main.ts          # proses API
+│   │   └── worker.ts        # proses worker BullMQ
+│   ├── test/                # e2e, integration, e2e dengan database asli
+│   └── Dockerfile           # stage dev (compose) dan prod (deploy)
+├── dashboard/               # Frontend React + Vite (Root Directory di Vercel)
+│   ├── src/api/             # klien HTTP, auth, upload, endpoint per domain
+│   ├── src/components/      # Portal Karyawan dan Portal HR (components/hr)
+│   └── vercel.json          # rewrite /api ke Railway, rewrite SPA, header keamanan
+├── docs/
+│   ├── adr/                 # Architecture Decision Records
+│   ├── deploy.md            # langkah deploy dan checklist verifikasi
+│   ├── erd.svg              # diagram database
+│   └── screenshots/
+├── docker-compose.yml       # lingkungan lokal
+└── PRD — HRIS Blue Rose Tech.md
 ```

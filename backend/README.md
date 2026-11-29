@@ -77,24 +77,26 @@ Konfigurasi environment tidak valid (2 masalah):
 
 ## Script
 
-| Perintah                               | Fungsi                                                       |
-| -------------------------------------- | ------------------------------------------------------------ |
-| `npm run start:dev`                    | Jalankan dengan hot reload                                   |
-| `npm run start:worker:dev`             | Jalankan worker BullMQ dengan hot reload (`dist-worker/`)    |
-| `npm run start:worker:prod`            | Jalankan worker hasil build (`node dist/worker.js`)          |
-| `npm run build`                        | Compile ke `dist/`                                           |
-| `npm run lint`                         | ESLint + cek format Prettier                                 |
-| `npm run lint:fix`                     | Perbaiki lint dan format                                     |
-| `npm run typecheck`                    | Cek tipe TypeScript `src`, `test`, `prisma`, `scripts`       |
-| `npm test`                             | Unit test (`src/**/*.spec.ts`)                               |
-| `npm run test:e2e`                     | Test e2e wiring (`test/*.e2e-spec.ts`), dependensi di-mock   |
-| `npm run test:e2e:db`                  | E2E alur utama + keamanan, PostgreSQL dan Redis asli         |
-| `npm run test:int`                     | Integration test dengan PostgreSQL asli (cuti, payroll, KPI) |
-| `npm run test:cov`                     | Unit test + coverage (gagal jika logika inti < 80%)          |
-| `npx prisma migrate dev --name <nama>` | Buat dan terapkan migrasi baru                               |
-| `npm run db:seed`                      | Isi data demo (idempoten, aman dijalankan ulang)             |
-| `npm run erd`                          | Gambar ulang ERD ke `../docs/erd.svg`                        |
-| `npm run prisma:studio`                | Lihat isi database                                           |
+| Perintah                               | Fungsi                                                           |
+| -------------------------------------- | ---------------------------------------------------------------- |
+| `npm run start:dev`                    | Jalankan dengan hot reload                                       |
+| `npm run start:worker:dev`             | Jalankan worker BullMQ dengan hot reload (`dist-worker/`)        |
+| `npm run start:worker:prod`            | Jalankan worker hasil build (`node dist/worker.js`)              |
+| `npm run build`                        | Compile ke `dist/`                                               |
+| `npm run lint`                         | ESLint + cek format Prettier                                     |
+| `npm run lint:fix`                     | Perbaiki lint dan format                                         |
+| `npm run typecheck`                    | Cek tipe TypeScript `src`, `test`, `prisma`, `scripts`           |
+| `npm test`                             | Unit test (`src/**/*.spec.ts`)                                   |
+| `npm run test:e2e`                     | Test e2e wiring (`test/*.e2e-spec.ts`), dependensi di-mock       |
+| `npm run test:e2e:db`                  | E2E alur utama + keamanan, PostgreSQL dan Redis asli             |
+| `npm run test:int`                     | Integration test dengan PostgreSQL asli (cuti, payroll, KPI)     |
+| `npm run test:cov`                     | Unit test + coverage (gagal jika logika inti < 80%)              |
+| `npx prisma migrate dev --name <nama>` | Buat dan terapkan migrasi baru                                   |
+| `npm run db:seed`                      | Isi data dasar lokal (idempoten, aman dijalankan ulang)          |
+| `npm run demo:reset`                   | Hapus semua data lalu isi data demo lengkap (`SEED_DEMO`)        |
+| `npm run release`                      | Pre-deploy: `migrate deploy`, CORS bucket, seed demo jika kosong |
+| `npm run erd`                          | Gambar ulang ERD ke `../docs/erd.svg`                            |
+| `npm run prisma:studio`                | Lihat isi database                                               |
 
 ## Struktur
 
@@ -103,8 +105,7 @@ backend/
 ├── prisma/
 │   ├── schema.prisma           skema database
 │   ├── migrations/             migrasi SQL (hasil prisma migrate dev)
-│   ├── seed.ts                 seed idempoten (npm run db:seed)
-│   └── seed-data.ts            data contoh (fiktif)
+│   └── seed.ts                 seed lokal idempoten (npm run db:seed), memakai src/demo/base-seed.ts
 ├── prisma.config.ts            konfigurasi Prisma CLI (DATABASE_URL, seed)
 ├── scripts/generate-erd.ts     schema.prisma -> ../docs/erd.svg
 ├── src/
@@ -127,6 +128,7 @@ backend/
 │   ├── redis/                  klien Redis global
 │   ├── queue/                  BullMQ (QueueModule global), Bull Board /admin/queues
 │   ├── common/events/          event internal (@nestjs/event-emitter) + DomainEvents bertipe
+│   ├── demo/                   data demo: seed dasar, riwayat (absensi, cuti, payroll, KPI), reset, CLI rilis
 │   ├── modules/                modul fitur: auth, audit, mail, storage, employees, organization, settings, attendance, leave, payroll, kpi, notifications, dashboard, health
 │   └── generated/prisma/       hasil prisma generate (tidak di-commit)
 └── test/
@@ -150,7 +152,7 @@ backend/
 - **Uang**: selalu `Prisma.Decimal` (kolom `Decimal`), tidak pernah `number`/`Float`.
 - **Query database**: lewat `PrismaService.client` (`this.prisma.client.employee...`). Klien ini sudah memasang extension soft delete; PrismaClient polos sengaja tidak diekspos.
 - **ESM**: import relatif memakai akhiran `.js` (`import { X } from './x.js'`). Jest berjalan dalam mode ESM; `jest` diimpor dari `@jest/globals`.
-- **Referensi aturan lama**: `../supabase/migrations` dan PRD.
+- **Referensi aturan**: PRD (`../PRD — HRIS Blue Rose Tech.md`) dan keputusan teknis di `../docs/adr/`.
 
 ## Database
 
@@ -177,9 +179,9 @@ Catatan desain:
 - **Pencarian** nama/NIP memakai index GIN `pg_trgm` (untuk `contains` / `ILIKE '%kata%'`). Filter daftar karyawan memakai index `(department_id, deleted_at)` dan `deleted_at`.
 - **Soft delete** karyawan: `client.employee.*` otomatis hanya melihat baris `deleted_at IS NULL`, dan update ke karyawan terhapus gagal 404 (P2025). Tulis `deletedAt` sendiri di `where` untuk melihat yang terhapus, atau sebar `INCLUDE_DELETED` untuk semua. `client.employee.softDelete(id)` dan `restore(id)` tersedia. Filter otomatis tidak berlaku untuk relasi bertingkat (misalnya `department.employees`); di sana pakai `where: ACTIVE_EMPLOYEE`.
 
-### Data demo (`npm run db:seed`)
+### Data dasar lokal (`npm run db:seed`)
 
-6 departemen, 18 jabatan, kantor "Head Office Jakarta" (radius 100 m), shift Reguler 08:30–17:30 (toleransi 15 menit), 17 libur nasional 2026 (tanggal hari raya berbasis kalender lunar masih perkiraan), `hr_contact`, dan 30 karyawan fiktif (1 sudah nonaktif sebagai contoh soft delete), masing-masing dengan struktur gaji (berlaku sejak tanggal masuk), BPJS, dan asuransi contoh (angka sama dengan `supabase/seed-demo.sql`). Jenis cuti dan tarif BPJS diisi migrasi, bukan seed.
+6 departemen, 18 jabatan, kantor "Head Office Jakarta" (radius 100 m), shift Reguler 08:30–17:30 (toleransi 15 menit), 17 libur nasional 2026 (tanggal hari raya berbasis kalender lunar masih perkiraan), `hr_contact`, dan 30 karyawan fiktif (1 sudah nonaktif sebagai contoh soft delete), masing-masing dengan struktur gaji (berlaku sejak tanggal masuk), BPJS, dan asuransi contoh (angka sama dengan data demo versi Supabase). Jenis cuti dan tarif BPJS diisi migrasi, bukan seed.
 
 | Email                    | Role     | Karyawan                            |
 | ------------------------ | -------- | ----------------------------------- |
@@ -187,6 +189,26 @@ Catatan desain:
 | `karyawan@bluerose.test` | EMPLOYEE | Raditya Pratama, Frontend Developer |
 
 Password kedua akun: `SEED_DEMO_PASSWORD`, default `BlueRose#2026`. Karyawan fiktif lain mendapat password acak yang tidak dicetak. Seed menolak jalan jika `NODE_ENV=production`. Upsert memakai `update: {}`, jadi menjalankan ulang tidak menimpa perubahan yang dibuat lewat aplikasi.
+
+### Data demo lengkap (`SEED_DEMO=true`)
+
+`src/demo/` mengisi data demo yang meyakinkan untuk demo publik, relatif terhadap tanggal hari ini (WIB). Hanya berjalan jika `SEED_DEMO=true`; tanpa itu tidak ada data yang dihapus atau dibuat.
+
+- Data dasar di atas (30 karyawan, 1 sudah keluar), password akun demo dari `SEED_DEMO_PASSWORD`.
+- Absensi dari awal bulan dua bulan lalu sampai kemarin untuk 28 karyawan role `EMPLOYEE`: tepat waktu, terlambat, pulang cepat, lupa absen pulang, alpa, WFH/dinas di lokasi rumah/kota tujuan, dan baris cuti/sakit/izin. Hari ini dibiarkan kosong supaya pengunjung bisa absen.
+- Pengajuan cuti tahunan/sakit/izin khusus, WFH, dan dinas luar di keempat status (`PENDING`, `APPROVED`, `REJECTED`, `CANCELLED`), tanpa tumpang tindih; saldo cuti terpakai = hari cuti tahunan yang disetujui.
+- Payroll bulan lalu `PAID` (bonus sales, PPh 21 contoh, iuran koperasi) dengan PDF slip dibuat worker lewat queue, dan bulan ini `DRAFT`.
+- KPI kuartal berjalan `ACTIVE`: template per jabatan, sekitar sepertiga penilaian `FINAL`.
+- Rekap absensi dua bulan penuh dan notifikasi (pengajuan baru ke HR, hasil tinjauan, slip terbit).
+
+Angka dihitung dengan aturan domain yang sama dengan aplikasi (`evaluateClockIn`, `countWorkingDays`, `calculatePayslip`, `computeFinalScore`) dan acak deterministik per tanggal. Diuji unit (`demo-history.spec.ts`) dan di PostgreSQL asli (`test/integration/demo-reset.int-spec.ts`).
+
+```bash
+node dist/demo/demo-cli.js release   # pre-deploy: CORS bucket (S3_MANAGE_CORS) + seed jika database kosong
+node dist/demo/demo-cli.js reset     # cron harian: kosongkan queue, file storage, dan database, lalu isi ulang
+```
+
+Reset **menghapus semua data** (kecuali riwayat migrasi, `leave_types`, `payroll_configs`) dan **semua file di bucket**. Jangan nyalakan `SEED_DEMO` di database berisi data asli.
 
 ## Auth
 
@@ -487,4 +509,26 @@ npm run test:e2e:db
 docker build --target prod -t hris-api backend
 ```
 
-Image `prod` hanya berisi `dist/` dan dependency produksi, jalan sebagai user `node`. Worker memakai image yang sama dengan command `node dist/worker.js`. Image ini tidak menyertakan Prisma CLI, jadi migrasi dijalankan terpisah (`npm run prisma:deploy` dari CI atau container `dev`).
+Image `prod` hanya berisi `dist/`, dependency produksi (termasuk Prisma CLI), `prisma/schema.prisma`, `prisma/migrations/`, dan `prisma.config.ts`, jalan sebagai user `node`. Satu image untuk tiga proses:
+
+| Proses             | Command                            |
+| ------------------ | ---------------------------------- |
+| API                | `node dist/main.js` (default)      |
+| Worker             | `node dist/worker.js`              |
+| Rilis (pre-deploy) | `npm run release`                  |
+| Reset demo (cron)  | `node dist/demo/demo-cli.js reset` |
+
+`npm run release` = `prisma migrate deploy` (bukan `migrate dev`) lalu `demo-cli.js release`. Deploy production ada di [`../docs/deploy.md`](../docs/deploy.md).
+
+### Env khusus production
+
+| Variabel              | Default | Fungsi                                                                                       |
+| --------------------- | ------- | -------------------------------------------------------------------------------------------- |
+| `TRUST_PROXY`         | `0`     | Jumlah proxy tepercaya (Vercel + Railway = `2`) supaya rate limit dan audit memakai IP klien |
+| `MAIL_TRANSPORT`      | `smtp`  | `log` = email tidak dikirim, hanya penerima dan subjek dicatat (SMTP tidak wajib)            |
+| `S3_FORCE_PATH_STYLE` | `true`  | `false` untuk storage virtual-hosted (Railway Buckets)                                       |
+| `S3_MANAGE_CORS`      | `false` | `true` = `release` memasang CORS bucket hanya untuk origin `FRONTEND_URL`                    |
+| `SEED_DEMO`           | `false` | `true` = seed demo saat rilis (database kosong) dan reset harian                             |
+| `SEED_DEMO_PASSWORD`  | -       | Password akun demo (minimal 8 karakter)                                                      |
+
+`ENABLE_QUEUE_DASHBOARD=true` ditolak validasi env jika `NODE_ENV=production` (Bull Board mati). Swagger tetap aktif di `/docs`.

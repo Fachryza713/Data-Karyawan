@@ -49,40 +49,51 @@ Aturan akses:
 
 ## 4. Arsitektur dan tech stack
 
-Backend dibangun ulang sebagai **REST API NestJS + PostgreSQL + Prisma**, dengan **Redis/BullMQ** untuk antrean job dan **storage S3-compatible** untuk file. Kodenya ada di `backend/`. Alasannya: project ini portofolio untuk posisi backend, jadi aturan bisnis, otorisasi, dan job latar belakang ditulis sebagai kode TypeScript yang bisa diuji, bukan diserahkan ke RLS dan Postgres function.
-
-Versi Supabase (`supabase/`) tetap menjadi referensi aturan bisnis. Frontend `dashboard/` masih memakai Supabase sampai tiap modul dipindah ke API baru.
+Backend adalah **REST API NestJS + PostgreSQL + Prisma** (`backend/`), dengan **Redis/BullMQ** untuk antrean job dan **storage S3-compatible** untuk file. Frontend React (`dashboard/`) sepenuhnya memakai API ini. Versi pertama berbasis Supabase sudah dihapus dari repo (riwayatnya tetap ada di git). Alasannya: project ini portofolio untuk posisi backend, jadi aturan bisnis, otorisasi, dan job latar belakang ditulis sebagai kode TypeScript yang bisa diuji, bukan diserahkan ke RLS dan Postgres function.
 
 ```
-Browser (React, dashboard/)
-   │  HTTPS, JSON, JWT (access + refresh)
+Browser (React SPA)
+   │  HTTPS: halaman dan /api/* di origin yang sama
    ▼
-NestJS API  /api/v1   ── Swagger /docs, health /health
-   ├── Prisma ───────────► PostgreSQL 16
-   ├── BullMQ ───────────► Redis 7 (antrean: email, payroll, notifikasi)
-   ├── S3 client ────────► S3-compatible storage (MinIO di lokal): avatar, lampiran
-   └── SMTP ─────────────► server email (Mailpit di lokal)
+Vercel ── file statis dashboard/dist
+   │  rewrite /api/* (proxy, respons tidak di-cache)
+   ▼
+Railway
+   ├── api         NestJS /api/v1, Swagger /docs, /health, job terjadwal
+   │                 ├── Prisma ──► PostgreSQL 16
+   │                 ├── Redis 7 ─► BullMQ, rate limit, cache dashboard, pub/sub SSE
+   │                 └── S3 ──────► Railway Bucket (foto, lampiran, PDF slip)
+   ├── worker      BullMQ: PDF slip (pdfkit) dan email
+   └── demo-reset  cron 03:00 WIB: isi ulang data demo
+Browser ── presigned POST/GET ──► Railway Bucket (upload/unduh langsung)
+worker ──► SMTP (Mailpit di lokal; demo publik: MAIL_TRANSPORT=log)
 ```
 
-Browser tidak pernah mengakses database langsung. Absen, approval, payroll, dan KPI dijalankan di service NestJS, dan setiap endpoint dicek oleh guard + role dari JWT. Dengan begitu jarak GPS dan angka gaji tidak bisa diubah dari browser.
+- Browser tidak pernah mengakses database. Absen, approval, payroll, dan KPI dijalankan di service NestJS, dan setiap endpoint dicek guard + role dari JWT. Jarak GPS dan angka gaji dihitung server, jadi tidak bisa diubah dari browser.
+- **Satu origin**: Vercel meneruskan `/api/*` ke API di Railway. Cookie refresh token (httpOnly, `SameSite=Lax`, path `/api/v1/auth`) menjadi cookie first-party milik domain frontend, jadi tidak diblokir browser sebagai third-party cookie. CORS API hanya mengizinkan `FRONTEND_URL`.
+- **Tiga proses, satu image Docker**: `api` (HTTP + job terjadwal: alpa 23:59 WIB, rekap absensi tanggal 1, saldo cuti 1 Januari), `worker` (queue `payslip-pdf` dan `mail`), dan `demo-reset` (cron).
+- **Rilis**: CI GitHub Actions hijau di `master` → Railway membangun image `prod` → pre-deploy `npm run release` (`prisma migrate deploy`, CORS bucket, seed demo jika database kosong) → healthcheck `/health` → versi baru menggantikan yang lama. Gagal di salah satu langkah = versi lama tetap berjalan. Frontend dipromosikan Vercel setelah check Dashboard CI hijau.
+- **Demo publik**: `SEED_DEMO=true` mengisi data demo (30 karyawan, absensi dua bulan, pengajuan di semua status, payroll PAID + DRAFT, KPI berjalan) dan mereset semuanya setiap hari. Swagger tetap aktif; Bull Board mati di production.
 
-| Lapisan | Pilihan | Status |
-| --- | --- | --- |
-| UI | React 18, Vite 6, Tailwind 3, lucide-react | Sudah ada |
-| Routing | React Router 6 | Sudah ada |
-| Data client | `@supabase/supabase-js` v2, pindah bertahap ke REST API `/api/v1` | Migrasi |
-| API | NestJS 12 (TypeScript strict), DTO `class-validator`, Swagger/OpenAPI di `/docs` | Fondasi |
-| Database | PostgreSQL 16 lewat Prisma 7; skema hanya diubah dengan `prisma migrate dev`; uang bertipe `Decimal` | Fondasi |
-| Auth | JWT access + refresh token, guard + `@Roles` di server; endpoint karyawan memakai `/me` | Belum |
-| Antrean & cache | Redis 7 + BullMQ (email, hitung payroll, notifikasi) | Fondasi (Redis) |
-| File | Storage S3-compatible (MinIO di lokal) | Fondasi (bucket) |
-| Email | SMTP (Mailpit di lokal) | Fondasi (container) |
-| Observabilitas | Log JSON `nestjs-pino` dengan request id, `GET /health` (PostgreSQL + Redis) | Fondasi |
-| Kualitas | ESLint + Prettier, Jest (unit + e2e), GitHub Actions `backend.yml` | Fondasi |
-| Lingkungan lokal | Docker Compose: postgres, redis, minio, mailpit, api (hot reload) | Fondasi |
-| Hosting | Vercel (frontend); hosting API ditentukan kemudian (image Docker `prod`) | Belum |
+| Lapisan | Pilihan |
+| --- | --- |
+| UI | React 18, Vite 6, Tailwind 3, lucide-react |
+| Routing | React Router 6, satu SPA untuk Portal Karyawan (`/app`) dan Portal HR (`/hr`) |
+| Data client | `fetch` wrapper + TanStack Query 5; access token di memori, refresh single-flight lintas tab |
+| API | NestJS 12 (TypeScript strict, ESM), DTO `class-validator`, Swagger/OpenAPI di `/docs` |
+| Database | PostgreSQL 16 lewat Prisma 7; skema hanya diubah lewat migrasi (`migrate dev` saat development, `migrate deploy` saat rilis); uang bertipe `Decimal` |
+| Auth | Access token JWT 15 menit + refresh token opaque 7 hari (cookie httpOnly) yang dirotasi dengan reuse detection; password argon2id; guard + `@Roles`; endpoint karyawan memakai `/me` |
+| Antrean & cache | Redis 7 + BullMQ (`payslip-pdf`, `mail`), rate limit login di Redis, cache dashboard HR, pub/sub notifikasi |
+| Realtime | Server-Sent Events `/notifications/me/stream` dengan token sekali pakai |
+| File | Storage S3-compatible lewat presigned URL: MinIO di lokal, Railway Buckets di demo |
+| Email | SMTP lewat nodemailer (Mailpit di lokal); demo publik `MAIL_TRANSPORT=log` karena Railway Hobby memblokir SMTP keluar |
+| Observabilitas | Log JSON `nestjs-pino` dengan request id, `GET /health` (PostgreSQL + Redis) |
+| Kualitas | ESLint + Prettier, Jest (unit, e2e mock, integration dan e2e dengan PostgreSQL + Redis asli), coverage minimal 80% untuk logika inti, GitHub Actions `backend.yml` dan `dashboard.yml` |
+| Lingkungan lokal | Docker Compose: postgres, redis, minio, mailpit, api dan worker (hot reload) |
+| Hosting | Vercel (frontend), Railway (api, worker, cron, PostgreSQL, Redis, Bucket), konfigurasi di `.railway/railway.ts` |
+| Dokumentasi | README, ERD `docs/erd.svg`, keputusan teknis `docs/adr/`, panduan deploy `docs/deploy.md` |
 
-XAMPP dipertimbangkan, tapi tidak dipilih: hanya jalan lokal dan butuh backend PHP terpisah untuk auth, upload, dan API. Supabase dipakai di versi pertama karena cepat di-demo, lalu diganti NestJS supaya logika server bisa ditunjukkan dan diuji sebagai kode.
+XAMPP dipertimbangkan, tapi tidak dipilih: hanya jalan lokal dan butuh backend PHP terpisah untuk auth, upload, dan API. Supabase dipakai di versi pertama karena cepat di-demo, lalu diganti NestJS supaya logika server bisa ditunjukkan dan diuji sebagai kode (lihat `docs/adr/0001-nestjs-prisma.md`).
 
 ## 5. Fitur dan user stories
 
@@ -305,38 +316,48 @@ PPh 21: lihat Open questions (bagian 10).
 
 ## 7. Model data
 
-Semua tabel di schema `public` Supabase (Postgres), dengan `id uuid`, `created_at`, `updated_at`. `profiles.id` = `auth.users.id`.
+PostgreSQL 16, skema `public`, didefinisikan di `backend/prisma/schema.prisma` dan dibuat oleh migrasi di `backend/prisma/migrations/`. Aturan umum:
 
-&#91;embedded content: ERD backend · 22 tabel dalam 6 kelompok\]
+- `id` UUIDv7 (urut waktu), `created_at`/`updated_at` bertipe `timestamptz`; tanggal kalender (lahir, masuk, libur, absen, cuti) bertipe `date` dalam kalender WIB.
+- Nama camelCase di kode, snake_case di database. Uang `decimal(15,2)`, tarif `decimal(7,4)`, koordinat `decimal(9,6)`.
+- CHECK constraint (format NIP, jam shift, konsistensi absen, bruto/neto slip, status review) dan `EXCLUDE` anti tumpang tindih cuti ditulis di SQL migrasi karena Prisma Schema belum mendukungnya.
+- Karyawan memakai soft delete (`deleted_at`); data lain tidak dihapus permanen jika masih dirujuk (foreign key `RESTRICT`).
 
-Panah menunjuk dari tabel yang memegang foreign key ke tabel yang dirujuk. Hampir semua tabel modul merujuk `profiles` lewat `employee_id`. Relasi lintas kelompok yang tidak digambar: `kpi_templates.position_id` ke `positions`, `requests.reviewed_by` dan `kpi_reviews.reviewer_id` ke `profiles` (HR).
+![ERD backend](docs/erd.svg)
+
+ERD dibuat dari `schema.prisma` dengan `npm run erd` (folder `backend/`).
 
 | Tabel | Kolom utama | Catatan |
 | --- | --- | --- |
-| `profiles` | id, nip, full\_name, email, phone, gender, birth\_date, photo\_url, role (`employee`/`hr`), division\_id, position\_id, office\_id, shift\_id, join\_date, employment\_status, is\_active | Satu baris per akun |
-| `divisions` | id, name | 6 divisi contoh |
-| `positions` | id, name, division\_id | 18 jabatan contoh |
-| `offices` | id, name, latitude, longitude, radius\_m | Head Office Jakarta |
-| `shifts` | id, name, start\_time, end\_time, late\_tolerance\_min | 08:30–17:30 |
-| `holidays` | date, name | Libur nasional |
-| `attendances` | id, employee\_id, date, clock\_in\_at, clock\_in\_lat, clock\_in\_lng, clock\_in\_distance\_m, clock\_in\_accuracy\_m, clock\_out\_at, clock\_out\_lat, clock\_out\_lng, mode (`office`/`wfh`/`dinas`), status, late\_minutes | Unik per (employee\_id, date) |
-| `leave_types` | id, code, name, annual\_quota, deducts\_quota, requires\_attachment\_after\_days | Tahunan, sakit, izin khusus |
-| `leave_balances` | employee\_id, year, quota, used | Sisa = quota − used |
-| `requests` | id, employee\_id, kind (`leave`/`wfh`/`dinas`), leave\_type\_id, start\_date, end\_date, working\_days, reason, destination, attachment\_path, status, reviewed\_by, reviewed\_at, review\_note | Satu tabel untuk cuti dan izin kerja di luar kantor |
-| `salary_components` | employee\_id, base\_salary, fixed\_allowance, bank\_name, bank\_account\_last4, bpjs\_kes\_no, bpjs\_tk\_no, effective\_from | Riwayat perubahan gaji |
-| `payroll_settings` | key, value, effective\_from | Tarif dan batas upah BPJS |
-| `payroll_runs` | id, period (YYYY-MM), status (`draft`/`final`/`paid`), finalized\_by, finalized\_at | Satu per bulan |
-| `payslips` | id, run\_id, employee\_id, base\_salary, allowance, bonus, gross, bpjs\_kes, bpjs\_jht, bpjs\_jp, pph21, other\_deductions, net, employer\_contributions (jsonb) | Snapshot angka, tidak dihitung ulang |
+| `users` | id, email, password\_hash, role (`HR`/`EMPLOYEE`), is\_active, last\_login\_at | Akun login; email huruf kecil, unik |
+| `employees` | id, user\_id, nip, full\_name, phone, gender, birth\_date, photo\_key, department\_id, position\_id, office\_location\_id, shift\_id, join\_date, employment\_status, deleted\_at | 1-1 dengan `users`; NIP `BRT-YYYY-NNNN`; soft delete |
+| `refresh_tokens` | id, user\_id, token\_hash, family\_id, expires\_at, revoked\_at, replaced\_by\_id | Hash SHA-256; rotasi dan reuse detection per family |
+| `password_reset_tokens` | id, user\_id, token\_hash, expires\_at, used\_at | Sekali pakai, 30 menit |
+| `departments` | id, name | 6 departemen contoh |
+| `positions` | id, name, department\_id | Unik per departemen; 18 jabatan contoh |
+| `office_locations` | id, name, latitude, longitude, radius\_m | Radius 25–1000 m |
+| `shifts` | id, name, start\_time, end\_time, late\_tolerance\_min | Jam `HH:mm` WIB |
+| `holidays` | id, date, name | Libur nasional, tanggal unik |
+| `attendances` | id, employee\_id, date, clock\_in\_at/lat/lng/distance\_m/accuracy\_m, clock\_out\_at/lat/lng/distance\_m/accuracy\_m, mode (`OFFICE`/`WFH`/`BUSINESS_TRIP`), status, late\_minutes | Unik per (employee\_id, date); jarak dihitung server |
+| `leave_types` | id, code, name, annual\_quota, deducts\_quota, attachment\_required\_after\_days | `ANNUAL`, `SICK`, `SPECIAL` (diisi migrasi) |
+| `leave_balances` | employee\_id, year, quota, used | Sisa = quota − used; `used <= quota` |
+| `leave_requests` | id, employee\_id, kind (`LEAVE`/`WFH`/`BUSINESS_TRIP`), leave\_type\_id, start\_date, end\_date, working\_days, reason, destination, attachment\_key, status, reviewed\_by\_id, reviewed\_at, review\_note | PENDING/APPROVED satu karyawan tidak boleh tumpang tindih (`EXCLUDE`) |
+| `salary_structures` | employee\_id, base\_salary, fixed\_allowance, bank\_name, bank\_account\_last4, effective\_from | Hanya ditambah; kenaikan gaji = baris baru |
 | `benefits` | employee\_id, provider, program, card\_no, class, dependents, status | BPJS dan asuransi swasta |
-| `kpi_templates` | id, position\_id, name | Per jabatan |
-| `kpi_indicators` | id, template\_id, name, description, weight, target | Total bobot 100 |
-| `kpi_periods` | id, name (Q1 2026), start\_date, end\_date, deadline, status |  |
-| `kpi_reviews` | id, period\_id, employee\_id, reviewer\_id, final\_score, grade, note, status |  |
-| `kpi_scores` | review\_id, indicator\_id, score, note | Skor 0–100 |
-| `notifications` | id, user\_id, type, title, body, link, read\_at | In-app |
-| `audit_logs` | id, actor\_id, action, table\_name, record\_id, diff (jsonb) | Perubahan oleh HR |
+| `payroll_configs` | key (`BPJS_KES`/`JHT`/`JP`/`JKK`/`JKM`), employee\_rate, employer\_rate, wage\_cap, effective\_from | Tarif BPJS berlaku per tanggal (diisi migrasi) |
+| `payroll_periods` | id, period (YYYY-MM), status (`DRAFT`/`FINAL`/`PAID`), finalized\_by\_id, finalized\_at, paid\_at | Satu per bulan |
+| `payroll_items` | id, period\_id, employee\_id, snapshot nama/NIP/departemen/jabatan/bank, base\_salary, fixed\_allowance, bonus, gross, bpjs\_kes, bpjs\_jht, bpjs\_jp, pph21, other\_deductions, net, employer\_contributions, config\_snapshot, slip\_key, slip\_status | Snapshot angka dan tarif; slip FINAL/PAID tidak dihitung ulang |
+| `kpi_templates` | id, position\_id, name, is\_active | Satu template aktif per jabatan |
+| `kpi_indicators` | id, template\_id, name, description, weight, target, sort\_order | Total bobot 100 |
+| `kpi_periods` | id, name (Q4 2026), start\_date, end\_date, deadline, status (`DRAFT`/`ACTIVE`/`CLOSED`) | Hanya satu periode ACTIVE |
+| `kpi_reviews` | id, period\_id, employee\_id, reviewer\_id, snapshot position/department/template, final\_score, grade, note, status (`DRAFT`/`FINAL`) | Dibuat saat periode diaktifkan |
+| `kpi_scores` | review\_id, indicator\_id, snapshot nama/bobot/target, score, note | Skor 0–100 |
+| `notifications` | id, user\_id, type, title, body, link, read\_at | In-app + SSE |
+| `attendance_monthly_recaps` | employee\_id, period, present, late, leave, sick, permit, absent, total\_late\_minutes | Rekap bulanan, dihitung ulang dari `attendances` |
+| `audit_logs` | id, actor\_id, action, entity, entity\_id, before, after, ip, user\_agent | Hanya ditambah |
+| `company_settings` | key, value (jsonb) | Contoh `hr_contact`, `admin_contact` |
 
-Storage buckets: `avatars` (publik baca, tulis hanya pemilik) dan `attachments` (privat: pemilik dan HR).
+File disimpan di satu bucket privat S3-compatible dan hanya bisa dibuka lewat presigned URL berumur pendek. Database menyimpan object key, bukan URL: `employees/<id>/avatar-<uuid>` (foto), `leave/<employeeId>/<uuid>` (lampiran cuti), dan `payslips/<YYYY-MM>/<employeeId>.pdf` (PDF slip).
 
 ## 8. Kebutuhan non-fungsional dan keamanan
 

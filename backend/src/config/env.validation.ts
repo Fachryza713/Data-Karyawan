@@ -33,6 +33,15 @@ export const envSchema = z
     LOG_LEVEL: z
       .enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent'])
       .default('info'),
+    // Jumlah reverse proxy tepercaya di depan API (Express "trust proxy").
+    // 0 = tidak ada (lokal). Production: Vercel rewrite + edge Railway = 2,
+    // supaya req.ip (rate limit login, audit) berisi IP klien, bukan IP proxy.
+    TRUST_PROXY: z.coerce
+      .number({ error: 'harus berupa angka' })
+      .int('harus bilangan bulat')
+      .min(0, 'harus di antara 0 dan 10')
+      .max(10, 'harus di antara 0 dan 10')
+      .default(0),
 
     DATABASE_URL: urlWithProtocol(
       /^postgres(ql)?$/,
@@ -60,9 +69,26 @@ export const envSchema = z
       ),
     S3_ACCESS_KEY: z.string().min(1, REQUIRED),
     S3_SECRET_KEY: z.string().min(1, REQUIRED),
+    // true = path-style (http://host/bucket/key), dibutuhkan MinIO. false =
+    // virtual-hosted (https://bucket.host/key), misalnya Railway Buckets.
+    S3_FORCE_PATH_STYLE: z
+      .stringbool({ error: 'harus true atau false' })
+      .default(true),
+    // Saat rilis (npm run release): pasang aturan CORS bucket untuk origin
+    // FRONTEND_URL, supaya browser bisa upload presigned POST. MinIO lokal
+    // tidak memerlukannya (dan tidak mendukung PutBucketCors).
+    S3_MANAGE_CORS: z
+      .stringbool({ error: 'harus true atau false' })
+      .default(false),
 
-    SMTP_HOST: z.string().min(1, REQUIRED),
-    SMTP_PORT: port,
+    // smtp = kirim lewat SMTP_HOST:SMTP_PORT. log = tidak dikirim, hanya
+    // penerima dan subjek yang dicatat di log (demo publik; Railway Hobby
+    // memblokir SMTP keluar).
+    MAIL_TRANSPORT: z
+      .enum(['smtp', 'log'], { error: 'harus smtp atau log' })
+      .default('smtp'),
+    SMTP_HOST: z.string().min(1, REQUIRED).optional(),
+    SMTP_PORT: port.optional(),
     MAIL_FROM: z.string().min(3, REQUIRED),
 
     FRONTEND_URL: urlWithProtocol(/^https?$/, 'http(s)://host'),
@@ -88,7 +114,37 @@ export const envSchema = z
         `minimal ${QUEUE_DASHBOARD_PASSWORD_MIN_LENGTH} karakter`,
       )
       .optional(),
+
+    // Data demo (src/demo): seed saat rilis dan reset harian hanya berjalan
+    // jika SEED_DEMO=true. Password akun demo HR dan karyawan.
+    SEED_DEMO: z.stringbool({ error: 'harus true atau false' }).default(false),
+    SEED_DEMO_PASSWORD: z.string().min(8, 'minimal 8 karakter').optional(),
   })
+  // `when`: tetap dicek walau variabel lain bermasalah, supaya semua yang
+  // kurang terdaftar sekaligus.
+  .refine(
+    (env) => env.MAIL_TRANSPORT !== 'smtp' || env.SMTP_HOST !== undefined,
+    {
+      path: ['SMTP_HOST'],
+      message: 'wajib diisi jika MAIL_TRANSPORT=smtp',
+      when: () => true,
+    },
+  )
+  .refine(
+    (env) => env.MAIL_TRANSPORT !== 'smtp' || env.SMTP_PORT !== undefined,
+    {
+      path: ['SMTP_PORT'],
+      message: 'wajib diisi jika MAIL_TRANSPORT=smtp',
+      when: () => true,
+    },
+  )
+  .refine(
+    (env) => !(env.NODE_ENV === 'production' && env.ENABLE_QUEUE_DASHBOARD),
+    {
+      path: ['ENABLE_QUEUE_DASHBOARD'],
+      message: 'tidak boleh true di production',
+    },
+  )
   .refine((env) => env.JWT_ACCESS_SECRET !== env.JWT_REFRESH_SECRET, {
     path: ['JWT_REFRESH_SECRET'],
     message: 'harus berbeda dari JWT_ACCESS_SECRET',

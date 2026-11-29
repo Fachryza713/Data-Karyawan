@@ -1,0 +1,13 @@
+{
+  "name": "hris-railway-iac",
+  "private": true,
+  "description": "Infrastructure as Code Railway untuk demo HRIS (railway.ts). Hanya tipe untuk editor/typecheck; Railway CLI yang mengeksekusinya.",
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc --noEmit -p tsconfig.json"
+  },
+  "devDependencies": {
+    "railway": "3.19.1",
+    "typescript": "~6.0.2"
+  }
+}

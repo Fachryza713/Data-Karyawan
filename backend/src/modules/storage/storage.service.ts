@@ -2,6 +2,8 @@ import {
   DeleteObjectCommand,
   GetObjectCommand,
   HeadObjectCommand,
+  ListObjectsV2Command,
+  PutBucketCorsCommand,
   PutObjectCommand,
   S3Client,
   S3ServiceException,
@@ -70,8 +72,10 @@ export class StorageService implements OnModuleDestroy {
         accessKeyId: config.get('S3_ACCESS_KEY', { infer: true }),
         secretAccessKey: config.get('S3_SECRET_KEY', { infer: true }),
       },
-      // MinIO memakai path-style (http://host:9000/bucket/key).
-      forcePathStyle: true,
+      // MinIO memakai path-style (http://host:9000/bucket/key); Railway
+      // Buckets virtual-hosted (S3_FORCE_PATH_STYLE=false). Default path-style.
+      forcePathStyle:
+        config.get('S3_FORCE_PATH_STYLE', { infer: true }) !== false,
       // Checksum CRC bawaan SDK baru belum didukung semua storage S3-compatible.
       requestChecksumCalculation: 'WHEN_REQUIRED',
       responseChecksumValidation: 'WHEN_REQUIRED',
@@ -167,6 +171,50 @@ export class StorageService implements OnModuleDestroy {
   async delete(key: string): Promise<void> {
     await this.client.send(
       new DeleteObjectCommand({ Bucket: this.bucket, Key: key }),
+    );
+  }
+
+  /** Semua key di bucket (dipakai reset data demo). */
+  async listKeys(): Promise<string[]> {
+    const keys: string[] = [];
+    let token: string | undefined;
+    do {
+      const page = await this.client.send(
+        new ListObjectsV2Command({
+          Bucket: this.bucket,
+          ContinuationToken: token,
+        }),
+      );
+      for (const object of page.Contents ?? []) {
+        if (object.Key) {
+          keys.push(object.Key);
+        }
+      }
+      token = page.IsTruncated ? page.NextContinuationToken : undefined;
+    } while (token);
+    return keys;
+  }
+
+  /**
+   * Aturan CORS bucket: hanya `origins` yang boleh upload presigned POST dan
+   * membaca object dari browser. Menimpa aturan CORS yang ada.
+   */
+  async setCorsOrigins(origins: readonly string[]): Promise<void> {
+    await this.client.send(
+      new PutBucketCorsCommand({
+        Bucket: this.bucket,
+        CORSConfiguration: {
+          CORSRules: [
+            {
+              AllowedOrigins: [...origins],
+              AllowedMethods: ['GET', 'HEAD', 'POST'],
+              AllowedHeaders: ['*'],
+              ExposeHeaders: ['ETag'],
+              MaxAgeSeconds: 3000,
+            },
+          ],
+        },
+      }),
     );
   }
 
